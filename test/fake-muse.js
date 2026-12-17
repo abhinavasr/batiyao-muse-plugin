@@ -40,8 +40,10 @@ class NoiseXXResponder {
   }
 }
 
+export const WS_MESSAGE_MAX = 1024 * 1024;
+
 export function fakeMuse({ routes = {}, upgradeFailures = [], chunkSize = 65000 } = {}) {
-  const log = { fetches: [], requests: [], sockets: 0, wakes: 0 };
+  const log = { fetches: [], requests: [], sockets: 0, wakes: 0, frames: [], oversized: [] };
   const failures = [...upgradeFailures];
 
   async function fetch(url, init = {}) {
@@ -82,8 +84,23 @@ export function fakeMuse({ routes = {}, upgradeFailures = [], chunkSize = 65000 
       const msg = new Uint8Array(data);
       if (this.step === 0) { this.noise.readMessage1(msg); this.step = 1; this.deliver(this.noise.writeMessage2()); return; }
       if (this.step === 1) { this.noise.readMessage3(msg); this.step = 2; return; }
+      // As Batiyao: one WebSocket message over plugin_ws_message_max_bytes
+      // closes the socket. As muse.ai's gateway: a frame payload over 65,489
+      // bytes is refused, and a request may come in up to 256 chunks.
+      if (msg.length > WS_MESSAGE_MAX) { log.oversized.push(msg.length); this.close(1009); return; }
       const t = proto.decodeTransportFrame(this.noise.recv.decrypt(EMPTY, msg));
-      const fields = proto.parseFields(t.payload);
+      if (t.payload.length > 65489) throw new Error(`frame payload too large: ${t.payload.length}`);
+      log.frames.push({ size: msg.length, chunkIndex: t.chunkIndex, totalChunks: t.totalChunks });
+      const key0 = String(t.chunkId);
+      const pending = (this.pending ??= new Map());
+      if (!pending.has(key0)) pending.set(key0, []);
+      pending.get(key0)[t.chunkIndex] = t.payload;
+      const got = pending.get(key0);
+      if (got.filter(Boolean).length < t.totalChunks) return;
+      pending.delete(key0);
+      const whole = new Uint8Array(got.reduce((n, p) => n + p.length, 0));
+      got.reduce((o, p) => (whole.set(p, o), o + p.length), 0);
+      const fields = proto.parseFields(whole);
       const service = Number((fields.get(1) ?? [0n])[0]);
       const frame = proto.parseFields(fields.get(2)[0]);
       const streamId = Number(frame.get(1)[0]);
@@ -112,7 +129,7 @@ export function fakeMuse({ routes = {}, upgradeFailures = [], chunkSize = 65000 
           proto.encodeTransportFrame({ chunkId, chunkIndex: i, totalChunks: parts.length, payload: p }))));
       }
     }
-    close() { this.readyState = 3; queueMicrotask(() => this.onclose?.({ code: 1000 })); }
+    close(code = 1000) { this.readyState = 3; queueMicrotask(() => this.onclose?.({ code })); }
   }
 
   return { fetch, WebSocket: FakeWebSocket, log };

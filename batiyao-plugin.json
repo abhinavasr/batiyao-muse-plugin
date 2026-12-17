@@ -2,7 +2,7 @@
   "batiyao_plugin": "1.1",
   "name": "muse-agent",
   "display_name": "Muse agent (unofficial)",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Your muse.ai agent in Batiyao: chat with Muse, have it write text and make images and videos (also from its own pictures and videos), and read or manage your chats, feed, goals, ideas, tasks and Muse Mail. Unofficial; signs in with your muse.ai cookie.",
   "author": {
     "name": "abhinavasr",

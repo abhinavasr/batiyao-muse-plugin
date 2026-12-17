@@ -387,9 +387,25 @@ class Tunnel {
       });
       const frame = proto.encodeRequestFrame(sid, req);
       const envelope = proto.encodeServiceRequest(service, frame);
-      this.ws.send(this.noise.encrypt(proto.encodeTransportFrame({ chunkId: randomInt64(), payload: envelope })));
+      for (const frame of transportFrames(envelope)) this.ws.send(this.noise.encrypt(frame));
     });
   }
+}
+
+// As muse.ai's web client sends: a request is split into pieces of at most
+// 65,489 bytes (what fits one Noise message), up to 256 of them, sharing one
+// chunk_id. Each piece is its own WebSocket message, so none comes near
+// Batiyao's plugin_ws_message_max_bytes.
+export const FRAME_PAYLOAD_MAX = 65489;
+export const MAX_FRAMES = 256;
+export function transportFrames(payload) {
+  const total = Math.max(1, Math.ceil(payload.length / FRAME_PAYLOAD_MAX));
+  if (total > MAX_FRAMES) throw new GatewayError(-1, `That request is too big for Muse (${Math.round(payload.length / 1048576)} MB).`);
+  const chunkId = randomInt64();
+  return Array.from({ length: total }, (_, i) => proto.encodeTransportFrame({
+    chunkId, chunkIndex: i, totalChunks: total,
+    payload: payload.subarray(i * FRAME_PAYLOAD_MAX, Math.min((i + 1) * FRAME_PAYLOAD_MAX, payload.length)),
+  }));
 }
 
 function concatBytes(parts) {

@@ -138,6 +138,20 @@ test("files from the phone go inline: pictures as image items, other files as fi
   g.close();
 });
 
+test("a big request is split into frames muse.ai and Batiyao both accept", async () => {
+  const { fake, streams } = chatFake();
+  const g = gwOf(fake);
+  const big = Buffer.alloc(3 * 1024 * 1024 + 123, 7);
+  big.set([0xff, 0xd8, 0xff, 0xe0]);
+  await HANDLERS.edit_image(g, { image: big.toString("base64"), prompt: "night" }, ctx());
+  assert.equal(Buffer.from(streams[0].items[0].data_base64, "base64").length, big.length, "reassembled whole");
+  assert.deepEqual(fake.log.oversized, []);
+  const parts = fake.log.frames.filter((f) => f.totalChunks > 1);
+  assert.ok(parts.length > 60, `split into ${parts.length} frames`);
+  assert.ok(parts.every((f) => f.size < 70_000));
+  g.close();
+});
+
 test("a bad or missing file is a plain error and nothing is sent", async () => {
   const { fake, streams } = chatFake();
   const g = gwOf(fake);

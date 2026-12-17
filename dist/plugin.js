@@ -6412,10 +6412,23 @@
         });
         const frame = encodeRequestFrame(sid, req);
         const envelope = encodeServiceRequest(service, frame);
-        this.ws.send(this.noise.encrypt(encodeTransportFrame({ chunkId: randomInt64(), payload: envelope })));
+        for (const frame2 of transportFrames(envelope)) this.ws.send(this.noise.encrypt(frame2));
       });
     }
   };
+  var FRAME_PAYLOAD_MAX = 65489;
+  var MAX_FRAMES = 256;
+  function transportFrames(payload) {
+    const total = Math.max(1, Math.ceil(payload.length / FRAME_PAYLOAD_MAX));
+    if (total > MAX_FRAMES) throw new GatewayError(-1, `That request is too big for Muse (${Math.round(payload.length / 1048576)} MB).`);
+    const chunkId = randomInt64();
+    return Array.from({ length: total }, (_, i) => encodeTransportFrame({
+      chunkId,
+      chunkIndex: i,
+      totalChunks: total,
+      payload: payload.subarray(i * FRAME_PAYLOAD_MAX, Math.min((i + 1) * FRAME_PAYLOAD_MAX, payload.length))
+    }));
+  }
   function concatBytes4(parts) {
     const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let o = 0;
@@ -7355,7 +7368,7 @@
   });
 
   // src/plugin.js
-  var SERVER_INFO = { name: "muse-agent", version: "0.3.0" };
+  var SERVER_INFO = { name: "muse-agent", version: "0.3.1" };
   var log = (msg) => console.log(msg);
   var gateway = null;
   function gatewayFor(config) {
