@@ -36,9 +36,16 @@ test("files: listed, present, allowed types and sizes", () => {
   }
   assert.ok(total <= LIMITS.files);
   assert.ok(statSync(new URL(m.entry_point, root)).size <= LIMITS.entry);
-  if (m.icon) {
-    assert.ok(m.icon.endsWith(".png") && statSync(new URL(m.icon, root)).size <= LIMITS.icon);
-  }
+});
+
+test("the logo: required, a square PNG of 256 to 1024 pixels, at most 256 KB", () => {
+  assert.ok(m.icon, "every plugin needs a logo");
+  const png = readFileSync(new URL(m.icon, root));
+  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "a PNG");
+  const w = png.readUInt32BE(16), h = png.readUInt32BE(20);
+  assert.equal(w, h, "square");
+  assert.ok(w >= 256 && w <= 1024, `${w} px; 256 to 1024`);
+  assert.ok(png.length <= LIMITS.icon);
 });
 
 test("the entry point is one self-contained file", () => {

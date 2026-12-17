@@ -169,6 +169,7 @@ Batiyao AI ──MCP──> plugin ──https──> muse.ai             sign-i
 | `src/format.js` | Shaping answers into rows; file type and base64 helpers |
 | `src/routes.json` | muse-cli's gateway route table |
 | `dist/plugin.js` | The bundle Batiyao runs (`npm run build`) |
+| `icon.png` | The logo (required: a square PNG, 256 to 1024 px); drawn by `scripts/icon.py` |
 
 The protocol was worked out from muse.ai's web app by muse-cli and is
 unofficial and unversioned: it can change without notice, and the plugin can

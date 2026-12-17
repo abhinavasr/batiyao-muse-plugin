@@ -30,8 +30,9 @@ const TYPES = [".js", ".mjs", ".wasm", ".json", ".txt", ".md", ".png"];
 const fail = (why) => { console.error("Refused: " + why); process.exit(1); };
 const m = JSON.parse(readFileSync(join(dir, "batiyao-plugin.json"), "utf8"));
 
-if (!["1.0", "1.1"].includes(m.batiyao_plugin)) fail('batiyao_plugin must be "1.0" or "1.1"');
-const v11 = m.batiyao_plugin === "1.1";
+if (!["1.0", "1.1", "1.2"].includes(m.batiyao_plugin)) fail('batiyao_plugin must be "1.0", "1.1" or "1.2"');
+const v11 = m.batiyao_plugin !== "1.0";
+const v12 = m.batiyao_plugin === "1.2";
 if (!/^[a-z0-9-]{3,40}$/.test(m.name ?? "")) fail("name: 3 to 40 lowercase letters, digits and -");
 if (!m.display_name || m.display_name.length > 40) fail("display_name: 1 to 40 characters");
 if (!m.description || m.description.length > 300) fail("description: 1 to 300 characters");
@@ -50,6 +51,48 @@ for (const h of hosts) {
   if (/(^|\.)batiyao\.com$|^localhost$|^\d+\.\d+\.\d+\.\d+$|^\[/.test(u.hostname)) fail(`allowed_hosts: "${h}" isn't allowed`);
 }
 const config = Object.freeze(JSON.parse(process.env.BATIYAO_PLUGIN_CONFIG ?? "{}"));
+// As the app: a required setting is never missing while the plugin runs.
+for (const [key, c] of Object.entries(m.user_config ?? {})) {
+  if (c.required && (config[key] === undefined || config[key] === "")) {
+    fail(`${m.display_name} needs ${c.title ?? key} first (set it in BATIYAO_PLUGIN_CONFIG)`);
+  }
+}
+// 1.2 sign-ins. The simulator doesn't open a browser: give it tokens with
+// BATIYAO_PLUGIN_SIGN_IN='{"<id>":"<access token>"}' to act signed in.
+const signIns = new Map();
+const tokens = JSON.parse(process.env.BATIYAO_PLUGIN_SIGN_IN ?? "{}");
+if (m.sign_in !== undefined && !v12) fail('sign_in needs "batiyao_plugin": "1.2"');
+for (const si of m.sign_in ?? []) {
+  if (!/^[a-z0-9-]{2,20}$/.test(si.id ?? "")) fail("sign_in.id: 2 to 20 lowercase letters, digits and -");
+  if (signIns.has(si.id)) fail(`sign_in.id "${si.id}" is used twice`);
+  if (!si.title || si.title.length > 40) fail(`sign_in ${si.id}: title of at most 40 characters`);
+  if (!/^https:\/\//.test(si.authorization_endpoint ?? "")) fail(`sign_in ${si.id}: authorization_endpoint must be https`);
+  const tokenAt = new URL(si.token_endpoint ?? "x:");
+  if (tokenAt.protocol !== "https:" || !hosts.includes(originOf(tokenAt))) fail(`sign_in ${si.id}: token_endpoint's origin must be in allowed_hosts`);
+  if (!si.client_id) fail(`sign_in ${si.id}: client_id`);
+  if (!Array.isArray(si.sent_to) || !si.sent_to.length || si.sent_to.some((o) => !hosts.includes(o))) fail(`sign_in ${si.id}: sent_to must list allowed_hosts`);
+  signIns.set(si.id, { ...si, token: tokens[si.id] ?? null });
+}
+// Fills in {{sign_in:<id>}} for a request to `origin`, or refuses.
+function fillSignIns(origin, text) {
+  return text.replace(/\{\{sign_in:([a-z0-9-]+)\}\}/g, (_, id) => {
+    const si = signIns.get(id);
+    if (!si) throw new TypeError(`no sign-in "${id}" in the manifest`);
+    if (!si.sent_to.includes(origin)) throw new TypeError(`sign-in "${id}" may not be sent to ${origin}`);
+    if (!si.token) throw new TypeError(`not signed in: ${id}`);
+    return si.token;
+  });
+}
+function fillRequest(origin, url, headers, entry) {
+  if (!v12) return url;
+  const used = new Set();
+  const note = (t) => { for (const [, id] of t.matchAll(/\{\{sign_in:([a-z0-9-]+)\}\}/g)) used.add(id); };
+  note(url.href); for (const v of Object.values(headers)) note(v);
+  const filled = new URL(fillSignIns(origin, url.href));
+  for (const k of Object.keys(headers)) headers[k] = fillSignIns(origin, headers[k]);
+  if (used.size) entry.note = `sign-in used: ${[...used].join(", ")}`;
+  return filled;
+}
 const secrets = []; // [value, origins it may go to]
 if (v11) {
   const purposes = m.host_purposes ?? {};
@@ -60,6 +103,17 @@ if (v11) {
     if (!Array.isArray(c.sent_to) || !c.sent_to.length || c.sent_to.some((o) => !hosts.includes(o))) fail(`user_config.${key}.sent_to: list the allowed_hosts it goes to`);
     if (typeof config[key] === "string" && config[key]) secrets.push([config[key], c.sent_to, key]);
   }
+}
+// The logo is required (owner): a real, square PNG of 256–1024 pixels, at most 256 KB.
+if (!m.icon) fail("icon: every plugin needs a clear logo (a square PNG)");
+{
+  const png = readFileSync(join(dir, m.icon));
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (png.length < 24 || sig.some((b, i) => png[i] !== b)) fail(`icon: "${m.icon}" is not a PNG`);
+  const w = png.readUInt32BE(16), h = png.readUInt32BE(20);
+  if (w !== h) fail(`icon: ${w}×${h} is not square`);
+  if (w < 256 || w > 1024) fail(`icon: ${w}×${h}; use 256 to 1024 pixels (512 is best)`);
+  if (png.length > 256 << 10) fail("icon: more than 256 KB");
 }
 let total = 0;
 for (const f of m.files) {
@@ -126,18 +180,24 @@ async function sandboxFetch(input, init = {}) {
   const headers = v11 ? headersOf(init.headers) : init.headers;
   try { checkSecrets(origin, url.href, headers, init.body); } catch (e) { refuse(e.message); }
   if (v11) cookieRule(origin, headers, entry);
+  let target = url;
+  try { target = fillRequest(origin, url, headers, entry); } catch (e) { refuse(e.message); }
   if (inFlight >= LIMITS.fetchAtOnce) throw new TypeError("fetch refused: too many at once");
   inFlight++;
   try {
     const manual = v11 && init.redirect === "manual";
-    let res = await fetch(url, { ...init, headers, credentials: "omit", redirect: "manual" });
+    let res = await fetch(target, { ...init, headers, credentials: "omit", redirect: "manual" });
     if (v11) rememberCookies(origin, res);
     // Like the app: each redirect is checked against allowed_hosts again.
     for (let hops = 0; !manual && res.status >= 300 && res.status < 400 && res.headers.get("location"); hops++) {
       const next = new URL(res.headers.get("location"), url);
       if (hops >= 5 || !hosts.includes(originOf(next))) refuse(`redirect to ${originOf(next)}`);
       // Each hop is its own site: secrets and cookies are checked again.
+      // A filled-in sign-in token is checked against the next site too.
       const hop = { ...headers };
+      for (const si of signIns.values()) {
+        if (si.token && !si.sent_to.includes(originOf(next)) && (Object.values(hop).some((v) => v.includes(si.token)) || next.href.includes(si.token))) refuse(`sign-in "${si.id}" may not be sent to ${originOf(next)}`);
+      }
       try { checkSecrets(originOf(next), next.href, hop); } catch (e) { refuse(e.message); }
       if (v11) cookieRule(originOf(next), hop, entry);
       res = await fetch(next, { ...init, headers: hop, credentials: "omit", redirect: "manual" });
@@ -161,6 +221,8 @@ function makeWebSocket() {
     constructor(address, protocols, options = {}) {
       super();
       const url = new URL(String(address));
+      // As browsers do: https:// means wss://. ws:// is refused below.
+      if (url.protocol === "https:") url.protocol = "wss:";
       const origin = originOf(url);
       const entry = { kind: "websocket", host: origin, at: new Date().toISOString(), result: "allowed", received: 0, sent: 0 };
       activity.push(entry);
@@ -171,9 +233,12 @@ function makeWebSocket() {
       const headers = headersOf(options.headers);
       try { checkSecrets(origin, url.href, headers); } catch (e) { refuse(e.message); }
       cookieRule(origin, headers, entry);
+      let target = url;
+      try { target = fillRequest(origin, url, headers, entry); } catch (e) { refuse(e.message); }
       this.onopen = this.onmessage = this.onerror = this.onclose = null;
-      this.binaryType = "arraybuffer";
-      const ws = new Native(url, { protocols: protocols ?? [], headers });
+      // The browser's default, as on the phone. Set "arraybuffer" if you want it.
+      this.binaryType = "blob";
+      const ws = new Native(target, { protocols: protocols ?? [], headers });
       ws.binaryType = "arraybuffer";
       this._ws = ws; this._entry = entry;
       sockets.add(this);
@@ -186,13 +251,14 @@ function makeWebSocket() {
         const size = typeof e.data === "string" ? Buffer.byteLength(e.data) : e.data.byteLength;
         entry.received += size;
         if (size > LIMITS.wsMessage) { this.close(1009, "message too big"); return; }
-        fire("message", new MessageEvent("message", { data: e.data }));
+        const data = typeof e.data === "string" || this.binaryType === "arraybuffer" ? e.data : new Blob([e.data]);
+        fire("message", new MessageEvent("message", { data }));
       };
       ws.onerror = () => fire("error", new Event("error"));
       ws.onclose = (e) => {
         clearTimeout(idle); sockets.delete(this);
         const ev = new Event("close");
-        Object.assign(ev, { code: e.code, reason: e.reason, wasClean: e.wasClean, status: e.code === 1006 ? 0 : undefined });
+        Object.assign(ev, { code: this._closeCode ?? e.code, reason: this._closeReason ?? e.reason, wasClean: e.wasClean, status: e.code === 1006 ? 0 : undefined });
         fire("close", ev);
       };
     }
@@ -203,12 +269,21 @@ function makeWebSocket() {
     send(data) {
       const size = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength ?? data.size;
       if (size > LIMITS.wsMessage) { this.close(1009, "message too big"); return; }
+      // As the app: a secret meant for another host closes the socket (1008).
+      const text = typeof data === "string" ? data : ArrayBuffer.isView(data) || data instanceof ArrayBuffer ? Buffer.from(data.buffer ?? data).toString("latin1") : "";
+      try { checkSecrets(this._entry.host, text); } catch (e) {
+        this._entry.result = "refused: " + e.message;
+        this.close(1008, "policy");
+        return;
+      }
       this._entry.sent += size;
       this._ws.send(data);
     }
     // A client may only send 1000 or 3000–4999; the limits' 1008/1009 and
     // switching off (1001) close with 1000 on the wire.
     close(code, reason) {
+      // The plugin is told the real reason (1008, 1009, 1001); the wire gets 1000.
+      if (code !== undefined) { this._closeCode = code; this._closeReason = reason; }
       const wire = code === undefined || code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
       this._ws.close(wire, reason);
     }
@@ -233,6 +308,16 @@ const storage = {
 let handler = null;
 let onProgress = () => {};
 const plugin = { serve: (h) => { handler = h; }, config };
+if (v12) {
+  plugin.signIn = async (id) => {
+    const si = signIns.get(id);
+    if (!si) throw new Error(`no sign-in "${id}" in the manifest`);
+    activity.push({ kind: "sign-in", host: originOf(new URL(si.authorization_endpoint)), at: new Date().toISOString(), result: si.token ? "signed in" : "not signed in (set BATIYAO_PLUGIN_SIGN_IN)" });
+    return Boolean(si.token);
+  };
+  plugin.signedIn = async (id) => Boolean(signIns.get(id)?.token);
+  plugin.signOut = async (id) => { const si = signIns.get(id); if (si) si.token = null; };
+}
 if (v11) {
   plugin.storage = storage;
   plugin.notify = (n) => {

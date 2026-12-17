@@ -7270,7 +7270,7 @@ The ${kind} to use is in your workspace: ${address}`;
   });
 
   // src/plugin.js
-  var SERVER_INFO = { name: "muse-agent", version: "0.2.0" };
+  var SERVER_INFO = { name: "muse-agent", version: "0.2.1" };
   var log = (msg) => console.log(msg);
   var gateway = null;
   function gatewayFor(config) {
