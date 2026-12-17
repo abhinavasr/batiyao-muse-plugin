@@ -105,9 +105,9 @@ test("make_video returns the video as an embedded resource", async () => {
 test("files already in Muse go as file_ref items before the text, as the web app sends them", async () => {
   const { fake, streams } = chatFake();
   const g = gwOf(fake);
-  await HANDLERS.edit_image(g, { image_path: "sandbox://workspace/out/pic.png", prompt: "make it night" }, ctx());
+  await HANDLERS.edit_image(g, { image_id: "sandbox://workspace/out/pic.png", prompt: "make it night" }, ctx());
   await HANDLERS.animate_image(g, { image_path: "https://vm.metaaivm.com/media/raw/workspace/out/my%20pic.png" }, ctx());
-  await HANDLERS.image_from_video(g, { video_path: "sandbox://workspace/out/clip.mp4", prompt: "a poster" }, ctx());
+  await HANDLERS.image_from_video(g, { video_id: "sandbox://workspace/out/clip.mp4", prompt: "a poster" }, ctx());
   assert.deepEqual(streams[0].items, [
     { type: "file_ref", mime_type: "image/png", path: "workspace/out/pic.png", filename: "pic.png" },
     { type: "text", text: "Make a new image from this image, changed like this: make it night" },
@@ -152,17 +152,38 @@ test("a big request is split into frames muse.ai and Batiyao both accept", async
   g.close();
 });
 
+test("the attached file wins over an id the model also wrote", async () => {
+  const { fake, streams } = chatFake();
+  const g = gwOf(fake);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9]).toString("base64");
+  await HANDLERS.animate_image(g, { image: jpeg, image_id: "sandbox://workspace/guessed.png" }, ctx());
+  assert.equal(streams[0].items[0].type, "image");
+  assert.equal(streams[0].items[0].data_base64, jpeg);
+  g.close();
+});
+
+test("make_ tools return image_id and video_id for the next step", async () => {
+  const { fake } = chatFake();
+  const g = gwOf(fake);
+  const pic = await HANDLERS.make_image(g, { prompt: "a fox" }, ctx());
+  assert.equal(pic.$structured.image_id, "sandbox://workspace/out/pic.png");
+  assert.equal(pic.$structured.files[0].image_id, "sandbox://workspace/out/pic.png");
+  const vid = await HANDLERS.make_video(g, { prompt: "waves" }, ctx());
+  assert.equal(vid.$structured.video_id, "sandbox://workspace/out/clip.mp4");
+  assert.equal(vid.$structured.image_id, undefined);
+  g.close();
+});
+
 test("a bad or missing file is a plain error and nothing is sent", async () => {
   const { fake, streams } = chatFake();
   const g = gwOf(fake);
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
   const cases = [
-    [HANDLERS.edit_image, { image_path: "../../etc/passwd", prompt: "x" }, /isn't a file in Muse/],
+    [HANDLERS.edit_image, { image_id: "../../etc/passwd", prompt: "x" }, /isn't a file in Muse/],
     [HANDLERS.edit_image, { prompt: "x" }, /Send the picture/],
     [HANDLERS.edit_image, { image: "not base64!", prompt: "x" }, /isn't valid base64/],
-    [HANDLERS.edit_image, { image: png, image_path: "sandbox://workspace/a.png", prompt: "x" }, /not both/],
     [HANDLERS.image_from_video, { video: png }, /isn't a video/],
-    [HANDLERS.animate_image, { image_path: "sandbox://workspace/out/clip.mp4" }, /isn't a picture/],
+    [HANDLERS.animate_image, { image_id: "sandbox://workspace/out/clip.mp4" }, /isn't a picture/],
   ];
   for (const [fn, args, msg] of cases) await assert.rejects(fn(g, args, ctx()), (e) => e instanceof UserError && msg.test(e.message));
   assert.equal(streams.length, 0);

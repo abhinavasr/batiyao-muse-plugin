@@ -6595,7 +6595,7 @@
   var WRITE = { readOnlyHint: false, destructiveHint: false };
   var DELETE = { readOnlyHint: false, destructiveHint: true };
   var prompt = (what) => ({ type: "string", description: what });
-  var source = (kind, field) => ({ type: "string", description: `Or, instead of ${field}: the ${kind}'s path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool` });
+  var source = (kind, idName) => ({ type: "string", description: `A ${kind} already in Muse: the ${idName} a make_ tool, get_reply or read_chat_history returned (a sandbox://workspace/... address). Leave out when the person attached one.` });
   var upload = (what) => ({ type: "string", contentEncoding: "base64", description: `${what} from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name.` });
   var fileName = { type: "string", description: `The file's name, e.g. "beach.jpg" (optional)` };
   var waitSec = { type: "integer", minimum: 5, maximum: 280, description: "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)" };
@@ -6608,7 +6608,7 @@
         properties: {
           text: prompt("What to say to Muse"),
           file: upload("A picture, video clip, audio clip or document to send with it"),
-          file_path: source("file", "file"),
+          file_id: source("file", "file_id or image_id"),
           filename: fileName,
           session_id: chatId,
           reply_to_message_id: { type: "string", description: "A message_id to quote, only if they reply to a particular message" },
@@ -6638,20 +6638,20 @@
     },
     {
       name: "edit_image",
-      description: "Send ONE picture (PNG, JPEG, WebP, GIF or HEIC, from the phone or already in Muse) and have Muse make a new picture from it, changed as you describe. The original stays. Give image or image_path.",
-      inputSchema: { type: "object", properties: { image: upload("The picture"), image_path: source("picture", "image"), filename: fileName, prompt: prompt("How to change it"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+      description: "Send ONE picture (PNG, JPEG, WebP, GIF or HEIC, from the phone or already in Muse) and have Muse make a new picture from it, changed as you describe. The original stays. Give image or image_id.",
+      inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("How to change it"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
       annotations: WRITE
     },
     {
       name: "animate_image",
-      description: "Send ONE picture (from the phone or already in Muse) and have Muse make a short video from it, moving as you describe. Give image or image_path.",
-      inputSchema: { type: "object", properties: { image: upload("The picture"), image_path: source("picture", "image"), filename: fileName, prompt: prompt("What should move or happen"), session_id: chatId, wait_seconds: waitSec } },
+      description: "Send ONE picture (from the phone or already in Muse) and have Muse make a short video from it, moving as you describe. Give image or image_id.",
+      inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("What should move or happen"), session_id: chatId, wait_seconds: waitSec } },
       annotations: WRITE
     },
     {
       name: "image_from_video",
-      description: "Send ONE video clip (MP4, MOV or WebM, from the phone or already in Muse) and have Muse make a picture from it: a still, a thumbnail or a poster, as you describe. Give video or video_path.",
-      inputSchema: { type: "object", properties: { video: upload("The video clip"), video_path: source("video clip", "video"), filename: fileName, prompt: prompt('What picture to make from it, e.g. "a poster from the best moment"'), session_id: chatId, wait_seconds: waitSec } },
+      description: "Send ONE video clip (MP4, MOV or WebM, from the phone or already in Muse) and have Muse make a picture from it: a still, a thumbnail or a poster, as you describe. Give video or video_id.",
+      inputSchema: { type: "object", properties: { video: upload("The video clip"), video_id: source("video clip", "video_id"), filename: fileName, prompt: prompt('What picture to make from it, e.g. "a poster from the best moment"'), session_id: chatId, wait_seconds: waitSec } },
       annotations: WRITE
     },
     {
@@ -6944,7 +6944,6 @@
   var MAX_ATTACH_BYTES = 10 * 1024 * 1024 - 1;
   var WORD = { image: "picture", video: "video", any: "file" };
   function attachment({ data, path, filename, mimeType }, kind, field) {
-    if (data && path) throw new UserError(`Give the ${WORD[kind]} or its path in Muse, not both.`);
     if (data) {
       const { bytes, declared } = fromBase64(data);
       if (bytes.length > MAX_ATTACH_BYTES) throw new UserError(`That ${WORD[kind]} is over 10 MB; send a smaller one.`);
@@ -7227,6 +7226,21 @@
     const asked = Number.isInteger(args.wait_seconds) ? Math.max(5, Math.min(280, args.wait_seconds)) : dflt;
     return 1e3 * (ctx.longCalls ? asked : Math.min(asked, SHORT_WAIT_S));
   }
+  function idOf(args, kind) {
+    return args[`${kind}_id`] || args[`${kind}_path`] || (kind === "file" ? args.image_id || args.video_id : void 0) || void 0;
+  }
+  function withIds(summary, files) {
+    const kindOf = (f) => {
+      const t = f.mime || sniffMime(new Uint8Array(0), f.path.split("?")[0], void 0);
+      return t.startsWith("image/") ? "image" : t.startsWith("video/") ? "video" : null;
+    };
+    for (const f of files) {
+      const k = kindOf(f);
+      if (k) f[`${k}_id`] = f.path;
+      if (k && !summary[`${k}_id`]) summary[`${k}_id`] = f.path;
+    }
+    return summary;
+  }
   async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = [] }) {
     const sessionId = args.session_id || void 0;
     const baseline = await sendText(gw, { text, sessionId, replyTo: args.reply_to_message_id, nodeId: await ctx.nodeId(), attachments });
@@ -7241,6 +7255,7 @@
       files: got.files.length ? got.files : void 0,
       note: got.finished ? void 0 : `Muse is still working on it. Call get_reply with after_seq ${baseline}${sessionId ? ` and session_id ${sessionId}` : ""} in a minute.`
     });
+    withIds(summary, got.files);
     if (!wantFiles || !got.files.length) return summary;
     const { content, skipped } = await filesAsContent(gw, got.files);
     if (skipped.length) summary.not_attached = skipped;
@@ -7259,6 +7274,7 @@
         newest_seq: got.lastSeq,
         note: got.reply || got.files.length ? void 0 : "Nothing from Muse yet. Try again in a minute."
       });
+      withIds(summary, got.files);
       if (args.include_files === false || !got.files.length) return summary;
       const { content, skipped } = await filesAsContent(gw, got.files);
       if (skipped.length) summary.not_attached = skipped;
@@ -7268,25 +7284,25 @@
       text: need(args, "text", "message"),
       wantFiles: false,
       dflt: TEXT_WAIT_S,
-      attachments: args.file || args.file_path ? [attachment({ data: args.file, path: args.file_path, filename: args.filename, mimeType: args.mime_type }, "any", "file")] : []
+      attachments: args.file || idOf(args, "file") ? [attachment({ data: args.file, path: idOf(args, "file"), filename: args.filename, mimeType: args.mime_type }, "any", "file")] : []
     }),
     write_text: async (gw, args, ctx) => converse(gw, args, ctx, { text: need(args, "prompt", "text to write"), wantFiles: false, dflt: TEXT_WAIT_S }),
     make_image: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make an image: ${need(args, "prompt", "picture")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
     make_video: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make a video: ${need(args, "prompt", "video")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
     edit_image: async (gw, args, ctx) => converse(gw, args, ctx, {
-      attachments: [attachment({ data: args.image, path: args.image_path, filename: args.filename }, "image", "image")],
+      attachments: [attachment({ data: args.image, path: idOf(args, "image"), filename: args.filename }, "image", "image")],
       text: `Make a new image from this image, changed like this: ${need(args, "prompt", "change")}`,
       wantFiles: true,
       dflt: MEDIA_WAIT_S
     }),
     animate_image: async (gw, args, ctx) => converse(gw, args, ctx, {
-      attachments: [attachment({ data: args.image, path: args.image_path, filename: args.filename }, "image", "image")],
+      attachments: [attachment({ data: args.image, path: idOf(args, "image"), filename: args.filename }, "image", "image")],
       text: `Make a short video from this image${args.prompt ? `: ${args.prompt}` : "."}`,
       wantFiles: true,
       dflt: MEDIA_WAIT_S
     }),
     image_from_video: async (gw, args, ctx) => converse(gw, args, ctx, {
-      attachments: [attachment({ data: args.video, path: args.video_path, filename: args.filename }, "video", "video")],
+      attachments: [attachment({ data: args.video, path: idOf(args, "video"), filename: args.filename }, "video", "video")],
       text: `Make an image from this video${args.prompt ? `: ${args.prompt}` : ", using its best moment."}`,
       wantFiles: true,
       dflt: MEDIA_WAIT_S
@@ -7368,7 +7384,7 @@
   });
 
   // src/plugin.js
-  var SERVER_INFO = { name: "muse-agent", version: "0.3.1" };
+  var SERVER_INFO = { name: "muse-agent", version: "0.3.2" };
   var log = (msg) => console.log(msg);
   var gateway = null;
   function gatewayFor(config) {

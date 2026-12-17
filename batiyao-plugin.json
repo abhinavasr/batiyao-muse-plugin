@@ -2,7 +2,7 @@
   "batiyao_plugin": "1.1",
   "name": "muse-agent",
   "display_name": "Muse agent (unofficial)",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Your muse.ai agent in Batiyao: chat with Muse, have it write text and make images and videos (also from its own pictures and videos), and read or manage your chats, feed, goals, ideas, tasks and Muse Mail. Unofficial; signs in with your muse.ai cookie.",
   "author": {
     "name": "abhinavasr",
@@ -370,9 +370,9 @@
             "contentEncoding": "base64",
             "description": "A picture, video clip, audio clip or document to send with it from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name."
           },
-          "file_path": {
+          "file_id": {
             "type": "string",
-            "description": "Or, instead of file: the file's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+            "description": "A file already in Muse: the file_id or image_id a make_ tool, get_reply or read_chat_history returned (a sandbox://workspace/... address). Leave out when the person attached one."
           },
           "filename": {
             "type": "string",
@@ -494,7 +494,7 @@
     },
     {
       "name": "edit_image",
-      "description": "Send ONE picture (PNG, JPEG, WebP, GIF or HEIC, from the phone or already in Muse) and have Muse make a new picture from it, changed as you describe. The original stays. Give image or image_path.",
+      "description": "Send ONE picture (PNG, JPEG, WebP, GIF or HEIC, from the phone or already in Muse) and have Muse make a new picture from it, changed as you describe. The original stays. Give image or image_id.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -503,9 +503,9 @@
             "contentEncoding": "base64",
             "description": "The picture from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name."
           },
-          "image_path": {
+          "image_id": {
             "type": "string",
-            "description": "Or, instead of image: the picture's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+            "description": "A picture already in Muse: the image_id a make_ tool, get_reply or read_chat_history returned (a sandbox://workspace/... address). Leave out when the person attached one."
           },
           "filename": {
             "type": "string",
@@ -537,7 +537,7 @@
     },
     {
       "name": "animate_image",
-      "description": "Send ONE picture (from the phone or already in Muse) and have Muse make a short video from it, moving as you describe. Give image or image_path.",
+      "description": "Send ONE picture (from the phone or already in Muse) and have Muse make a short video from it, moving as you describe. Give image or image_id.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -546,9 +546,9 @@
             "contentEncoding": "base64",
             "description": "The picture from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name."
           },
-          "image_path": {
+          "image_id": {
             "type": "string",
-            "description": "Or, instead of image: the picture's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+            "description": "A picture already in Muse: the image_id a make_ tool, get_reply or read_chat_history returned (a sandbox://workspace/... address). Leave out when the person attached one."
           },
           "filename": {
             "type": "string",
@@ -577,7 +577,7 @@
     },
     {
       "name": "image_from_video",
-      "description": "Send ONE video clip (MP4, MOV or WebM, from the phone or already in Muse) and have Muse make a picture from it: a still, a thumbnail or a poster, as you describe. Give video or video_path.",
+      "description": "Send ONE video clip (MP4, MOV or WebM, from the phone or already in Muse) and have Muse make a picture from it: a still, a thumbnail or a poster, as you describe. Give video or video_id.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -586,9 +586,9 @@
             "contentEncoding": "base64",
             "description": "The video clip from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name."
           },
-          "video_path": {
+          "video_id": {
             "type": "string",
-            "description": "Or, instead of video: the video clip's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+            "description": "A video clip already in Muse: the video_id a make_ tool, get_reply or read_chat_history returned (a sandbox://workspace/... address). Leave out when the person attached one."
           },
           "filename": {
             "type": "string",

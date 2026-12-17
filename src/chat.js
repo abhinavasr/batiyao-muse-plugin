@@ -120,7 +120,7 @@ export const MAX_ATTACH_BYTES = 10 * 1024 * 1024 - 1;
 const WORD = { image: "picture", video: "video", any: "file" };
 
 export function attachment({ data, path, filename, mimeType }, kind, field) {
-  if (data && path) throw new UserError(`Give the ${WORD[kind]} or its path in Muse, not both.`);
+  // Both: the file the person just attached wins (a model may also guess an id).
   if (data) {
     const { bytes, declared } = fromBase64(data);
     if (bytes.length > MAX_ATTACH_BYTES) throw new UserError(`That ${WORD[kind]} is over 10 MB; send a smaller one.`);

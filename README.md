@@ -116,8 +116,10 @@ for up to 280 seconds, and if Muse still isn't done they return an
 Batiyao sends it to the tool (at most 8 MB), and the plugin attaches it to
 the message the way muse.ai's web app does: inline in the message, so
 nothing is stored first. Each also takes a file already in Muse instead, by
-its `sandbox://workspace/...` path (from `read_chat_history`, `get_reply` or
-a `make_` tool), which is sent as a reference to that file.
+its id: `image_id`, `video_id` or `file_id`, the `sandbox://workspace/...`
+address that `make_image`, `make_video` and `get_reply` return under those
+names, so one step's picture goes straight into the next (make a picture,
+then animate it). If both arrive, the attached file is used.
 
 **Read** (change nothing):
 
