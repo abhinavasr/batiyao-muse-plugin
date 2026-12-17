@@ -20,8 +20,8 @@ const resultSchema = (made) => ({
     session_id: { type: "string", description: "The side chat it went to, if not the main chat" },
     after_seq: { type: "integer", description: "Same as job_id, as a number" },
     files: { type: "array", description: "Everything Muse made, each with its path, kind and image_id or video_id", items: { type: "object" } },
-    note: { type: "string" },
-    not_attached: { type: "array", items: { type: "object" } },
+    note: { type: "string", description: "What to tell the person, e.g. why a file isn't shown" },
+    not_attached: { type: "array", description: "Files Muse made that aren't shown here (path, kind, reason too_big or unavailable, bytes)", items: { type: "object" } },
   },
   required: ["status", "job_id"],
 });

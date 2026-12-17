@@ -2,7 +2,7 @@
   "batiyao_plugin": "1.1",
   "name": "muse-agent",
   "display_name": "Muse agent (unofficial)",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Your muse.ai agent in Batiyao: chat with Muse, have it write text and make images and videos (also from its own pictures and videos), and read or manage your chats, feed, goals, ideas, tasks and Muse Mail. Unofficial; signs in with your muse.ai cookie.",
   "author": {
     "name": "abhinavasr",
@@ -398,10 +398,12 @@
             }
           },
           "note": {
-            "type": "string"
+            "type": "string",
+            "description": "What to tell the person, e.g. why a file isn't shown"
           },
           "not_attached": {
             "type": "array",
+            "description": "Files Muse made that aren't shown here (path, kind, reason too_big or unavailable, bytes)",
             "items": {
               "type": "object"
             }
@@ -498,10 +500,12 @@
             }
           },
           "note": {
-            "type": "string"
+            "type": "string",
+            "description": "What to tell the person, e.g. why a file isn't shown"
           },
           "not_attached": {
             "type": "array",
+            "description": "Files Muse made that aren't shown here (path, kind, reason too_big or unavailable, bytes)",
             "items": {
               "type": "object"
             }
@@ -581,10 +585,12 @@
             }
           },
           "note": {
-            "type": "string"
+            "type": "string",
+            "description": "What to tell the person, e.g. why a file isn't shown"
           },
           "not_attached": {
             "type": "array",
+            "description": "Files Muse made that aren't shown here (path, kind, reason too_big or unavailable, bytes)",
             "items": {
               "type": "object"
             }
@@ -668,10 +674,12 @@
             }
           },
           "note": {
-            "type": "string"
+            "type": "string",
+            "description": "What to tell the person, e.g. why a file isn't shown"
           },
           "not_attached": {
             "type": "array",
+            "description": "Files Muse made that aren't shown here (path, kind, reason too_big or unavailable, bytes)",
             "items": {
               "type": "object"
             }
@@ -755,10 +763,12 @@
             }
           },
           "note": {
-            "type": "string"
+            "type": "string",
+            "description": "What to tell the person, e.g. why a file isn't shown"
           },
           "not_attached": {
             "type": "array",
+            "description": "Files Muse made that aren't shown here (path, kind, reason too_big or unavailable, bytes)",
             "items": {
               "type": "object"
             }
@@ -855,10 +865,12 @@
             }
           },
           "note": {
-            "type": "string"
+            "type": "string",
+            "description": "What to tell the person, e.g. why a file isn't shown"
           },
           "not_attached": {
             "type": "array",
+            "description": "Files Muse made that aren't shown here (path, kind, reason too_big or unavailable, bytes)",
             "items": {
               "type": "object"
             }
@@ -952,10 +964,12 @@
             }
           },
           "note": {
-            "type": "string"
+            "type": "string",
+            "description": "What to tell the person, e.g. why a file isn't shown"
           },
           "not_attached": {
             "type": "array",
+            "description": "Files Muse made that aren't shown here (path, kind, reason too_big or unavailable, bytes)",
             "items": {
               "type": "object"
             }
@@ -1049,10 +1063,12 @@
             }
           },
           "note": {
-            "type": "string"
+            "type": "string",
+            "description": "What to tell the person, e.g. why a file isn't shown"
           },
           "not_attached": {
             "type": "array",
+            "description": "Files Muse made that aren't shown here (path, kind, reason too_big or unavailable, bytes)",
             "items": {
               "type": "object"
             }

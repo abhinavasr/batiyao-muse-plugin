@@ -2,7 +2,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Gateway } from "../src/gateway.js";
 import { UserError, HANDLERS } from "../src/tools.js";
-import { TIMING, isReply } from "../src/chat.js";
+import { TIMING, isReply, filesAsContent } from "../src/chat.js";
 import { fakeMuse } from "./fake-muse.js";
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7]);
@@ -244,4 +244,12 @@ test("chat, feed and task changes call the right routes", async () => {
   assert.ok(reqs.includes('POST /api/tasks/t1/pause '), "pause sends no body");
   assert.ok(reqs.includes("DELETE /api/tasks/t1 "));
   g.close();
+});
+
+test("a file too big to bring in is explained in plain words", async () => {
+  const gw = { downloadFile: async () => { throw new Error("should not download"); } };
+  const out = await filesAsContent(gw, [{ path: "sandbox://workspace/out/big.mp4", mime: "video/mp4", bytes: 13_261_505 }]);
+  assert.deepEqual(out.content, []);
+  assert.deepEqual(out.skipped, [{ path: "sandbox://workspace/out/big.mp4", kind: "video", reason: "too_big", bytes: 13_261_505 }]);
+  assert.match(out.note, /^The video is 12\.6 MB, more than Batiyao can bring in here; open it in the Muse app or at muse\.ai/);
 });

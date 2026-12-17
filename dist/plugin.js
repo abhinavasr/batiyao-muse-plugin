@@ -6470,8 +6470,8 @@
       session_id: { type: "string", description: "The side chat it went to, if not the main chat" },
       after_seq: { type: "integer", description: "Same as job_id, as a number" },
       files: { type: "array", description: "Everything Muse made, each with its path, kind and image_id or video_id", items: { type: "object" } },
-      note: { type: "string" },
-      not_attached: { type: "array", items: { type: "object" } }
+      note: { type: "string", description: "What to tell the person, e.g. why a file isn't shown" },
+      not_attached: { type: "array", description: "Files Muse made that aren't shown here (path, kind, reason too_big or unavailable, bytes)", items: { type: "object" } }
     },
     required: ["status", "job_id"]
   });
@@ -6943,20 +6943,21 @@
   }
   async function filesAsContent(gw, files, budget = MAX_INLINE_BYTES) {
     const content = [], skipped = [];
+    const skip = (f, reason, bytes) => skipped.push({ path: f.path, kind: kindWord(f), reason, ...bytes ? { bytes } : {} });
     for (const f of files) {
       if (f.bytes && f.bytes > budget) {
-        skipped.push(f.path);
+        skip(f, "too_big", f.bytes);
         continue;
       }
       let bytes;
       try {
         bytes = await gw.downloadFile(f.path);
       } catch {
-        skipped.push(f.path);
+        skip(f, "unavailable");
         continue;
       }
       if (bytes.length > budget) {
-        skipped.push(f.path);
+        skip(f, "too_big", bytes.length);
         continue;
       }
       budget -= bytes.length;
@@ -6965,7 +6966,15 @@
       const data = toBase64(bytes);
       content.push(mimeType.startsWith("image/") ? { type: "image", data, mimeType } : mimeType.startsWith("audio/") ? { type: "audio", data, mimeType } : { type: "resource", resource: { uri: f.path, mimeType, blob: data } });
     }
-    return { content, skipped };
+    return { content, skipped, note: skippedNote(skipped) };
+  }
+  function kindWord(f) {
+    const t = f.mime || sniffMime(new Uint8Array(0), f.path.split("?")[0], void 0);
+    return t.startsWith("image/") ? "picture" : t.startsWith("video/") ? "video" : t.startsWith("audio/") ? "sound" : "file";
+  }
+  function skippedNote(skipped) {
+    if (!skipped.length) return void 0;
+    return skipped.map((s) => s.reason === "too_big" ? `The ${s.kind} is ${(s.bytes / 1048576).toFixed(1)} MB, more than Batiyao can bring in here; open it in the Muse app or at muse.ai, where it's in your chat and files.` : `The ${s.kind} couldn't be fetched from Muse just now; open it in the Muse app or at muse.ai, or try get_reply again.`).join(" ");
   }
   var MAX_ATTACH_BYTES = 10 * 1024 * 1024 - 1;
   var WORD = { image: "picture", video: "video", any: "file" };
@@ -7293,9 +7302,12 @@
     });
     withIds(summary, got.files);
     if (!wantFiles || !got.files.length) return summary;
-    const { content, skipped } = await filesAsContent(gw, got.files);
-    if (skipped.length) summary.not_attached = skipped;
-    return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...content], $structured: summary };
+    const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files);
+    if (skipped.length) {
+      summary.not_attached = skipped;
+      summary.note = [summary.note, skipNote].filter(Boolean).join(" ");
+    }
+    return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...skipNote ? [{ type: "text", text: skipNote }] : [], ...content], $structured: summary };
   }
   var ACTIONS = { pin: "pin", unpin: "unpin", archive: "archive", unarchive: "unarchive" };
   Object.assign(HANDLERS, {
@@ -7314,9 +7326,12 @@
       });
       withIds(summary, got.files);
       if (args.include_files === false || !got.files.length) return summary;
-      const { content, skipped } = await filesAsContent(gw, got.files);
-      if (skipped.length) summary.not_attached = skipped;
-      return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...content], $structured: summary };
+      const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files);
+      if (skipped.length) {
+        summary.not_attached = skipped;
+        summary.note = [summary.note, skipNote].filter(Boolean).join(" ");
+      }
+      return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...skipNote ? [{ type: "text", text: skipNote }] : [], ...content], $structured: summary };
     },
     send_message: async (gw, args, ctx) => converse(gw, args, ctx, {
       text: need(args, "text", "message"),
@@ -7422,7 +7437,7 @@
   });
 
   // src/plugin.js
-  var SERVER_INFO = { name: "muse-agent", version: "0.3.3" };
+  var SERVER_INFO = { name: "muse-agent", version: "0.3.4" };
   var log = (msg) => console.log(msg);
   var gateway = null;
   function gatewayFor(config) {

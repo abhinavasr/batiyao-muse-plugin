@@ -90,11 +90,12 @@ export async function waitFor(gw, { sessionId, baseline, waitMs, wantFiles, prog
 // answer limit; files that don't fit are listed by path instead.
 export async function filesAsContent(gw, files, budget = MAX_INLINE_BYTES) {
   const content = [], skipped = [];
+  const skip = (f, reason, bytes) => skipped.push({ path: f.path, kind: kindWord(f), reason, ...(bytes ? { bytes } : {}) });
   for (const f of files) {
-    if (f.bytes && f.bytes > budget) { skipped.push(f.path); continue; }
+    if (f.bytes && f.bytes > budget) { skip(f, "too_big", f.bytes); continue; }
     let bytes;
-    try { bytes = await gw.downloadFile(f.path); } catch { skipped.push(f.path); continue; }
-    if (bytes.length > budget) { skipped.push(f.path); continue; }
+    try { bytes = await gw.downloadFile(f.path); } catch { skip(f, "unavailable"); continue; }
+    if (bytes.length > budget) { skip(f, "too_big", bytes.length); continue; }
     budget -= bytes.length;
     const name = decodeURIComponent(f.path.split("/").pop() || "file");
     const mimeType = sniffMime(bytes, name, f.mime);
@@ -103,7 +104,21 @@ export async function filesAsContent(gw, files, budget = MAX_INLINE_BYTES) {
       : mimeType.startsWith("audio/") ? { type: "audio", data, mimeType }
       : { type: "resource", resource: { uri: f.path, mimeType, blob: data } });
   }
-  return { content, skipped };
+  return { content, skipped, note: skippedNote(skipped) };
+}
+
+function kindWord(f) {
+  const t = f.mime || sniffMime(new Uint8Array(0), f.path.split("?")[0], undefined);
+  return t.startsWith("image/") ? "picture" : t.startsWith("video/") ? "video" : t.startsWith("audio/") ? "sound" : "file";
+}
+
+// One plain sentence per file Batiyao couldn't be given, for the phone's AI
+// to pass on. muse.ai has no public link to a file, so it points to the app.
+function skippedNote(skipped) {
+  if (!skipped.length) return undefined;
+  return skipped.map((s) => s.reason === "too_big"
+    ? `The ${s.kind} is ${(s.bytes / 1048576).toFixed(1)} MB, more than Batiyao can bring in here; open it in the Muse app or at muse.ai, where it's in your chat and files.`
+    : `The ${s.kind} couldn't be fetched from Muse just now; open it in the Muse app or at muse.ai, or try get_reply again.`).join(" ");
 }
 
 // The text a transform sends: the request plus the source file's address in

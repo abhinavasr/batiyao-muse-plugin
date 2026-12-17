@@ -265,9 +265,9 @@ async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = []
   });
   withIds(summary, got.files);
   if (!wantFiles || !got.files.length) return summary;
-  const { content, skipped } = await filesAsContent(gw, got.files);
-  if (skipped.length) summary.not_attached = skipped;
-  return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...content], $structured: summary };
+  const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files);
+  if (skipped.length) { summary.not_attached = skipped; summary.note = [summary.note, skipNote].filter(Boolean).join(" "); }
+  return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...(skipNote ? [{ type: "text", text: skipNote }] : []), ...content], $structured: summary };
 }
 
 const ACTIONS = { pin: "pin", unpin: "unpin", archive: "archive", unarchive: "unarchive" };
@@ -286,9 +286,9 @@ Object.assign(HANDLERS, {
     });
     withIds(summary, got.files);
     if (args.include_files === false || !got.files.length) return summary;
-    const { content, skipped } = await filesAsContent(gw, got.files);
-    if (skipped.length) summary.not_attached = skipped;
-    return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...content], $structured: summary };
+    const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files);
+    if (skipped.length) { summary.not_attached = skipped; summary.note = [summary.note, skipNote].filter(Boolean).join(" "); }
+    return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...(skipNote ? [{ type: "text", text: skipNote }] : []), ...content], $structured: summary };
   },
 
   send_message: async (gw, args, ctx) => converse(gw, args, ctx, {
