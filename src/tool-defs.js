@@ -144,17 +144,22 @@ const READ_DEFS = [
 const WRITE = { readOnlyHint: false, destructiveHint: false };
 const DELETE = { readOnlyHint: false, destructiveHint: true };
 const prompt = (what) => ({ type: "string", description: what });
-const source = (kind) => ({ type: "string", description: `The ${kind}'s path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool` });
+const source = (kind, field) => ({ type: "string", description: `Or, instead of ${field}: the ${kind}'s path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool` });
+const upload = (what) => ({ type: "string", contentEncoding: "base64", description: `${what} from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name.` });
+const fileName = { type: "string", description: "The file's name, e.g. \"beach.jpg\" (optional)" };
 const waitSec = { type: "integer", minimum: 5, maximum: 280, description: "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)" };
 
 const WRITE_DEFS = [
   {
     name: "send_message",
-    description: "Send a message to your Muse agent and wait for its reply. Muse may act on it, as when you chat in the app.",
+    description: "Send a message to your Muse agent, optionally with ONE picture, video clip, audio clip or document, and wait for its reply. Muse may act on it, as when you chat in the app.",
     inputSchema: {
       type: "object",
       properties: {
         text: prompt("What to say to Muse"),
+        file: upload("A picture, video clip, audio clip or document to send with it"),
+        file_path: source("file", "file"),
+        filename: fileName,
         session_id: chatId,
         reply_to_message_id: { type: "string", description: "A message_id to quote, only if they reply to a particular message" },
         wait_seconds: waitSec,
@@ -183,20 +188,20 @@ const WRITE_DEFS = [
   },
   {
     name: "edit_image",
-    description: "Have Muse make a new picture from a picture already in Muse, changed as you describe. The original stays.",
-    inputSchema: { type: "object", properties: { image_path: source("picture"), prompt: prompt("How to change it"), session_id: chatId, wait_seconds: waitSec }, required: ["image_path", "prompt"] },
+    description: "Send ONE picture (PNG, JPEG, WebP, GIF or HEIC, from the phone or already in Muse) and have Muse make a new picture from it, changed as you describe. The original stays. Give image or image_path.",
+    inputSchema: { type: "object", properties: { image: upload("The picture"), image_path: source("picture", "image"), filename: fileName, prompt: prompt("How to change it"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
     annotations: WRITE,
   },
   {
     name: "animate_image",
-    description: "Have Muse make a short video from a picture already in Muse, moving as you describe.",
-    inputSchema: { type: "object", properties: { image_path: source("picture"), prompt: prompt("What should move or happen"), session_id: chatId, wait_seconds: waitSec }, required: ["image_path"] },
+    description: "Send ONE picture (from the phone or already in Muse) and have Muse make a short video from it, moving as you describe. Give image or image_path.",
+    inputSchema: { type: "object", properties: { image: upload("The picture"), image_path: source("picture", "image"), filename: fileName, prompt: prompt("What should move or happen"), session_id: chatId, wait_seconds: waitSec } },
     annotations: WRITE,
   },
   {
     name: "image_from_video",
-    description: "Have Muse make a picture from a video already in Muse: a still, a thumbnail or a poster, as you describe.",
-    inputSchema: { type: "object", properties: { video_path: source("video"), prompt: prompt("What picture to make from it, e.g. \"a poster from the best moment\""), session_id: chatId, wait_seconds: waitSec }, required: ["video_path"] },
+    description: "Send ONE video clip (MP4, MOV or WebM, from the phone or already in Muse) and have Muse make a picture from it: a still, a thumbnail or a poster, as you describe. Give video or video_path.",
+    inputSchema: { type: "object", properties: { video: upload("The video clip"), video_path: source("video clip", "video"), filename: fileName, prompt: prompt("What picture to make from it, e.g. \"a poster from the best moment\""), session_id: chatId, wait_seconds: waitSec } },
     annotations: WRITE,
   },
   {

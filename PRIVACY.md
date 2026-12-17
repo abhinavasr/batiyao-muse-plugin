@@ -14,7 +14,8 @@ setting. Batiyao keeps it in the phone's secure storage. It is sent only to
   a refreshed cookie, which the plugin uses in memory.
 - `wss://hatch.metaaivm.com`: muse.ai's gateway to your own agent. Through
   an encrypted connection it reads and does what you ask: it sends your
-  messages and requests (for text, pictures and videos) to Muse, reads chats,
+  messages and requests (for text, pictures and videos), and any picture,
+  video or file you choose to send with them, to Muse, reads chats,
   feed, goals, ideas, tasks, mail, activity, connectors, Spaces and files, and
   makes the changes you ask for (such as pausing a task or deleting a chat).
   What you ask is sent there only to do that request.

@@ -6582,16 +6582,21 @@
   var WRITE = { readOnlyHint: false, destructiveHint: false };
   var DELETE = { readOnlyHint: false, destructiveHint: true };
   var prompt = (what) => ({ type: "string", description: what });
-  var source = (kind) => ({ type: "string", description: `The ${kind}'s path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool` });
+  var source = (kind, field) => ({ type: "string", description: `Or, instead of ${field}: the ${kind}'s path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool` });
+  var upload = (what) => ({ type: "string", contentEncoding: "base64", description: `${what} from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name.` });
+  var fileName = { type: "string", description: `The file's name, e.g. "beach.jpg" (optional)` };
   var waitSec = { type: "integer", minimum: 5, maximum: 280, description: "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)" };
   var WRITE_DEFS = [
     {
       name: "send_message",
-      description: "Send a message to your Muse agent and wait for its reply. Muse may act on it, as when you chat in the app.",
+      description: "Send a message to your Muse agent, optionally with ONE picture, video clip, audio clip or document, and wait for its reply. Muse may act on it, as when you chat in the app.",
       inputSchema: {
         type: "object",
         properties: {
           text: prompt("What to say to Muse"),
+          file: upload("A picture, video clip, audio clip or document to send with it"),
+          file_path: source("file", "file"),
+          filename: fileName,
           session_id: chatId,
           reply_to_message_id: { type: "string", description: "A message_id to quote, only if they reply to a particular message" },
           wait_seconds: waitSec
@@ -6620,20 +6625,20 @@
     },
     {
       name: "edit_image",
-      description: "Have Muse make a new picture from a picture already in Muse, changed as you describe. The original stays.",
-      inputSchema: { type: "object", properties: { image_path: source("picture"), prompt: prompt("How to change it"), session_id: chatId, wait_seconds: waitSec }, required: ["image_path", "prompt"] },
+      description: "Send ONE picture (PNG, JPEG, WebP, GIF or HEIC, from the phone or already in Muse) and have Muse make a new picture from it, changed as you describe. The original stays. Give image or image_path.",
+      inputSchema: { type: "object", properties: { image: upload("The picture"), image_path: source("picture", "image"), filename: fileName, prompt: prompt("How to change it"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
       annotations: WRITE
     },
     {
       name: "animate_image",
-      description: "Have Muse make a short video from a picture already in Muse, moving as you describe.",
-      inputSchema: { type: "object", properties: { image_path: source("picture"), prompt: prompt("What should move or happen"), session_id: chatId, wait_seconds: waitSec }, required: ["image_path"] },
+      description: "Send ONE picture (from the phone or already in Muse) and have Muse make a short video from it, moving as you describe. Give image or image_path.",
+      inputSchema: { type: "object", properties: { image: upload("The picture"), image_path: source("picture", "image"), filename: fileName, prompt: prompt("What should move or happen"), session_id: chatId, wait_seconds: waitSec } },
       annotations: WRITE
     },
     {
       name: "image_from_video",
-      description: "Have Muse make a picture from a video already in Muse: a still, a thumbnail or a poster, as you describe.",
-      inputSchema: { type: "object", properties: { video_path: source("video"), prompt: prompt('What picture to make from it, e.g. "a poster from the best moment"'), session_id: chatId, wait_seconds: waitSec }, required: ["video_path"] },
+      description: "Send ONE video clip (MP4, MOV or WebM, from the phone or already in Muse) and have Muse make a picture from it: a still, a thumbnail or a poster, as you describe. Give video or video_path.",
+      inputSchema: { type: "object", properties: { video: upload("The video clip"), video_path: source("video clip", "video"), filename: fileName, prompt: prompt('What picture to make from it, e.g. "a poster from the best moment"'), session_id: chatId, wait_seconds: waitSec } },
       annotations: WRITE
     },
     {
@@ -6773,6 +6778,10 @@
     jpeg: "image/jpeg",
     gif: "image/gif",
     webp: "image/webp",
+    heic: "image/heic",
+    heif: "image/heif",
+    avif: "image/avif",
+    m4v: "video/mp4",
     mp4: "video/mp4",
     mov: "video/quicktime",
     webm: "video/webm",
@@ -6794,6 +6803,14 @@
     if (starts(255, 216, 255)) return "image/jpeg";
     if (starts(71, 73, 70, 56)) return "image/gif";
     if (starts(82, 73, 70, 70) && b[8] === 87 && b[9] === 69) return "image/webp";
+    if (b[4] === 102 && b[5] === 116 && b[6] === 121 && b[7] === 112) {
+      const brand = String.fromCharCode(b[8], b[9], b[10], b[11]);
+      if (brand === "qt  ") return "video/quicktime";
+      if (/^(heic|heix|mif1|msf1)$/.test(brand)) return "image/heic";
+      if (/^avi[fs]$/.test(brand)) return "image/avif";
+      return "video/mp4";
+    }
+    if (starts(26, 69, 223, 163)) return "video/webm";
     return EXT[name.split(".").pop().toLowerCase()] ?? (typeof mime === "string" && mime.includes("/") ? mime : "application/octet-stream");
   }
   var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -6804,6 +6821,25 @@
       out.push(B64[n >> 18 & 63] + B64[n >> 12 & 63] + (i + 1 < b.length ? B64[n >> 6 & 63] : "=") + (i + 2 < b.length ? B64[n & 63] : "="));
     }
     return out.join("");
+  }
+  function fromBase64(text) {
+    let t = String(text ?? "");
+    const comma = t.startsWith("data:") ? t.indexOf(",") : -1;
+    const declared = comma > 0 ? t.slice(5, t.indexOf(";")).trim() : void 0;
+    if (comma > 0) t = t.slice(comma + 1);
+    t = t.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+    if (!t || /[^A-Za-z0-9+/]/.test(t) || t.length % 4 === 1) throw new UserError("That file isn't valid base64.");
+    const out = new Uint8Array(Math.floor(t.length * 3 / 4));
+    let n = 0, bits = 0, o = 0;
+    for (let i = 0; i < t.length; i++) {
+      n = n << 6 | B64.indexOf(t[i]);
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        out[o++] = n >> bits & 255;
+      }
+    }
+    return { bytes: out.subarray(0, o), declared: declared || void 0 };
   }
 
   // src/chat.js
@@ -6829,9 +6865,9 @@
     const evs = await history(gw, sessionId, 1);
     return Math.max(0, ...evs.map((e) => e.seq ?? 0));
   }
-  async function sendText(gw, { text, sessionId, replyTo, nodeId: nodeId2 }) {
+  async function sendText(gw, { text, sessionId, replyTo, nodeId: nodeId2, attachments = [] }) {
     const baseline = await newestSeq(gw, sessionId);
-    const body = { items: [{ type: "text", text }], node_id: nodeId2, capabilities: {}, ...scopeOf(sessionId) };
+    const body = { items: [...attachments, { type: "text", text }], node_id: nodeId2, capabilities: {}, ...scopeOf(sessionId) };
     if (replyTo) body.in_reply_to = replyTo;
     await gw.request("chat.stream", { body, untilHeaders: true, timeoutMs: 3e4 });
     return baseline;
@@ -6892,16 +6928,57 @@
     }
     return { content, skipped };
   }
-  function withSource(instruction, path, kind) {
-    try {
-      mediaPath(path);
-    } catch {
-      throw new UserError(`That isn't a file in Muse: ${path}. Use a sandbox://workspace/... path from read_chat_history or a make_ tool.`);
+  var MAX_ATTACH_BYTES = 10 * 1024 * 1024 - 1;
+  var WORD = { image: "picture", video: "video", any: "file" };
+  function attachment({ data, path, filename, mimeType }, kind, field) {
+    if (data && path) throw new UserError(`Give the ${WORD[kind]} or its path in Muse, not both.`);
+    if (data) {
+      const { bytes, declared } = fromBase64(data);
+      if (bytes.length > MAX_ATTACH_BYTES) throw new UserError(`That ${WORD[kind]} is over 10 MB; send a smaller one.`);
+      const name = safeName(filename, bytes, declared ?? mimeType);
+      const mime = sniffMime(bytes, name, declared ?? mimeType);
+      checkKind(mime, kind, name);
+      const isImage = mime.startsWith("image/");
+      return { type: isImage ? "image" : "file", mime_type: mime, data_base64: toBase64(bytes), filename: name };
     }
-    const address = path.startsWith("sandbox://") ? path : `sandbox://${mediaPath(path).slice("/media/raw/".length)}`;
-    return `${instruction}
-
-The ${kind} to use is in your workspace: ${address}`;
+    if (path) {
+      let rel;
+      try {
+        rel = mediaPath(path).slice("/media/raw/".length).split("/").map(decodeURIComponent).join("/");
+      } catch {
+        rel = null;
+      }
+      if (!rel || !rel.startsWith("workspace/")) {
+        throw new UserError(`That isn't a file in Muse: ${path}. Use a sandbox://workspace/... path from read_chat_history or a make_ tool.`);
+      }
+      const name = rel.split("/").pop();
+      const mime = sniffMime(new Uint8Array(0), name, mimeType);
+      checkKind(mime, kind, name);
+      return { type: "file_ref", mime_type: mime, path: rel, filename: name };
+    }
+    throw new UserError(kind === "any" ? "No file given." : `Send the ${WORD[kind]} (as ${field}) or give its path in Muse.`);
+  }
+  function checkKind(mime, kind, name) {
+    if (kind === "any" || mime === "application/octet-stream") return;
+    if (!mime.startsWith(`${kind}/`)) throw new UserError(`${name} isn't a ${WORD[kind]} (it's ${mime}).`);
+  }
+  function safeName(filename, bytes, mime) {
+    const given = typeof filename === "string" ? filename.split(/[\\/]/).pop().trim() : "";
+    const cleaned = given.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100);
+    if (cleaned && cleaned.includes(".")) return cleaned;
+    const type = sniffMime(bytes, "", mime);
+    const ext = {
+      "image/png": "png",
+      "image/jpeg": "jpg",
+      "image/gif": "gif",
+      "image/webp": "webp",
+      "image/heic": "heic",
+      "image/avif": "avif",
+      "video/mp4": "mp4",
+      "video/quicktime": "mov",
+      "video/webm": "webm"
+    }[type] ?? "bin";
+    return `${cleaned || (type.split("/")[0] === "application" ? "file" : type.split("/")[0])}.${ext}`;
   }
 
   // src/tools.js
@@ -7137,9 +7214,9 @@ The ${kind} to use is in your workspace: ${address}`;
     const asked = Number.isInteger(args.wait_seconds) ? Math.max(5, Math.min(280, args.wait_seconds)) : dflt;
     return 1e3 * (ctx.longCalls ? asked : Math.min(asked, SHORT_WAIT_S));
   }
-  async function converse(gw, args, ctx, { text, wantFiles, dflt }) {
+  async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = [] }) {
     const sessionId = args.session_id || void 0;
-    const baseline = await sendText(gw, { text, sessionId, replyTo: args.reply_to_message_id, nodeId: await ctx.nodeId() });
+    const baseline = await sendText(gw, { text, sessionId, replyTo: args.reply_to_message_id, nodeId: await ctx.nodeId(), attachments });
     ctx.progress?.("Sent to Muse", 0);
     const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt), wantFiles, progress: ctx.progress });
     const summary = drop({
@@ -7174,22 +7251,30 @@ The ${kind} to use is in your workspace: ${address}`;
       if (skipped.length) summary.not_attached = skipped;
       return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...content], $structured: summary };
     },
-    send_message: async (gw, args, ctx) => converse(gw, args, ctx, { text: need(args, "text", "message"), wantFiles: false, dflt: TEXT_WAIT_S }),
+    send_message: async (gw, args, ctx) => converse(gw, args, ctx, {
+      text: need(args, "text", "message"),
+      wantFiles: false,
+      dflt: TEXT_WAIT_S,
+      attachments: args.file || args.file_path ? [attachment({ data: args.file, path: args.file_path, filename: args.filename, mimeType: args.mime_type }, "any", "file")] : []
+    }),
     write_text: async (gw, args, ctx) => converse(gw, args, ctx, { text: need(args, "prompt", "text to write"), wantFiles: false, dflt: TEXT_WAIT_S }),
     make_image: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make an image: ${need(args, "prompt", "picture")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
     make_video: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make a video: ${need(args, "prompt", "video")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
     edit_image: async (gw, args, ctx) => converse(gw, args, ctx, {
-      text: withSource(`Make a new image from this image, changed like this: ${need(args, "prompt", "change")}`, need(args, "image_path", "picture"), "image"),
+      attachments: [attachment({ data: args.image, path: args.image_path, filename: args.filename }, "image", "image")],
+      text: `Make a new image from this image, changed like this: ${need(args, "prompt", "change")}`,
       wantFiles: true,
       dflt: MEDIA_WAIT_S
     }),
     animate_image: async (gw, args, ctx) => converse(gw, args, ctx, {
-      text: withSource(`Make a short video from this image${args.prompt ? `: ${args.prompt}` : "."}`, need(args, "image_path", "picture"), "image"),
+      attachments: [attachment({ data: args.image, path: args.image_path, filename: args.filename }, "image", "image")],
+      text: `Make a short video from this image${args.prompt ? `: ${args.prompt}` : "."}`,
       wantFiles: true,
       dflt: MEDIA_WAIT_S
     }),
     image_from_video: async (gw, args, ctx) => converse(gw, args, ctx, {
-      text: withSource(`Make an image from this video${args.prompt ? `: ${args.prompt}` : ", using its best moment."}`, need(args, "video_path", "video"), "video"),
+      attachments: [attachment({ data: args.video, path: args.video_path, filename: args.filename }, "video", "video")],
+      text: `Make an image from this video${args.prompt ? `: ${args.prompt}` : ", using its best moment."}`,
       wantFiles: true,
       dflt: MEDIA_WAIT_S
     }),
@@ -7270,7 +7355,7 @@ The ${kind} to use is in your workspace: ${address}`;
   });
 
   // src/plugin.js
-  var SERVER_INFO = { name: "muse-agent", version: "0.2.1" };
+  var SERVER_INFO = { name: "muse-agent", version: "0.3.0" };
   var log = (msg) => console.log(msg);
   var gateway = null;
   function gatewayFor(config) {

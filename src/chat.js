@@ -4,7 +4,7 @@
 // arrive as separate events after it). Polling is deliberate; see
 // muse-cli docs/PROTOCOL.md.
 import { GatewayError, TimeoutError, mediaPath } from "./gateway.js";
-import { UserError, eventFiles, messageRow, sniffMime, toBase64 } from "./format.js";
+import { UserError, eventFiles, fromBase64, messageRow, sniffMime, toBase64 } from "./format.js";
 
 // Media arrives ~20 s after the text, so a media wait ends only once the
 // chat has been quiet for `settle`. Exported so tests can shorten them.
@@ -37,9 +37,11 @@ export async function newestSeq(gw, sessionId) {
   return Math.max(0, ...evs.map((e) => e.seq ?? 0));
 }
 
-export async function sendText(gw, { text, sessionId, replyTo, nodeId }) {
+// `attachments` are chat.stream items from attachment(); like muse.ai's web
+// app, they go before the text.
+export async function sendText(gw, { text, sessionId, replyTo, nodeId, attachments = [] }) {
   const baseline = await newestSeq(gw, sessionId); // never send without it
-  const body = { items: [{ type: "text", text }], node_id: nodeId, capabilities: {}, ...scopeOf(sessionId) };
+  const body = { items: [...attachments, { type: "text", text }], node_id: nodeId, capabilities: {}, ...scopeOf(sessionId) };
   if (replyTo) body.in_reply_to = replyTo;
   await gw.request("chat.stream", { body, untilHeaders: true, timeoutMs: 30_000 });
   return baseline;
@@ -106,10 +108,55 @@ export async function filesAsContent(gw, files, budget = MAX_INLINE_BYTES) {
 
 // The text a transform sends: the request plus the source file's address in
 // the agent's own workspace, where Muse can open it.
-export function withSource(instruction, path, kind) {
-  try { mediaPath(path); } catch {
-    throw new UserError(`That isn't a file in Muse: ${path}. Use a sandbox://workspace/... path from read_chat_history or a make_ tool.`);
+// A file for Muse, as a chat.stream item shaped as muse.ai's web app sends
+// attachments:
+// - from the phone (base64): a picture as {type:"image"}, anything else as
+//   {type:"file"}, inline. The web app sends files under 10 MB inline and
+//   writes bigger ones to the workspace first; Batiyao's phone files are at
+//   most 8 MB, so inline always fits.
+// - already in Muse (a sandbox://workspace/... path): {type:"file_ref"}.
+// `kind` is "image", "video" or "any": what this tool needs.
+export const MAX_ATTACH_BYTES = 10 * 1024 * 1024 - 1;
+const WORD = { image: "picture", video: "video", any: "file" };
+
+export function attachment({ data, path, filename, mimeType }, kind, field) {
+  if (data && path) throw new UserError(`Give the ${WORD[kind]} or its path in Muse, not both.`);
+  if (data) {
+    const { bytes, declared } = fromBase64(data);
+    if (bytes.length > MAX_ATTACH_BYTES) throw new UserError(`That ${WORD[kind]} is over 10 MB; send a smaller one.`);
+    const name = safeName(filename, bytes, declared ?? mimeType);
+    const mime = sniffMime(bytes, name, declared ?? mimeType);
+    checkKind(mime, kind, name);
+    const isImage = mime.startsWith("image/");
+    return { type: isImage ? "image" : "file", mime_type: mime, data_base64: toBase64(bytes), filename: name };
   }
-  const address = path.startsWith("sandbox://") ? path : `sandbox://${mediaPath(path).slice("/media/raw/".length)}`;
-  return `${instruction}\n\nThe ${kind} to use is in your workspace: ${address}`;
+  if (path) {
+    let rel;
+    try { rel = mediaPath(path).slice("/media/raw/".length).split("/").map(decodeURIComponent).join("/"); }
+    catch { rel = null; }
+    if (!rel || !rel.startsWith("workspace/")) {
+      throw new UserError(`That isn't a file in Muse: ${path}. Use a sandbox://workspace/... path from read_chat_history or a make_ tool.`);
+    }
+    const name = rel.split("/").pop();
+    const mime = sniffMime(new Uint8Array(0), name, mimeType);
+    checkKind(mime, kind, name);
+    return { type: "file_ref", mime_type: mime, path: rel, filename: name };
+  }
+  throw new UserError(kind === "any" ? "No file given." : `Send the ${WORD[kind]} (as ${field}) or give its path in Muse.`);
+}
+
+function checkKind(mime, kind, name) {
+  if (kind === "any" || mime === "application/octet-stream") return;
+  if (!mime.startsWith(`${kind}/`)) throw new UserError(`${name} isn't a ${WORD[kind]} (it's ${mime}).`);
+}
+
+// The web app's own rule for upload names: letters, digits, . _ - only.
+function safeName(filename, bytes, mime) {
+  const given = typeof filename === "string" ? filename.split(/[\\/]/).pop().trim() : "";
+  const cleaned = given.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100);
+  if (cleaned && cleaned.includes(".")) return cleaned;
+  const type = sniffMime(bytes, "", mime);
+  const ext = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/heic": "heic",
+    "image/avif": "avif", "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm" }[type] ?? "bin";
+  return `${cleaned || (type.split("/")[0] === "application" ? "file" : type.split("/")[0])}.${ext}`;
 }

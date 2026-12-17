@@ -100,9 +100,9 @@ doesn't open sign-in pages for plugins, so there is no in-app sign-in.
 | `write_text` | Text Muse writes from your description |
 | `make_image` | A picture from a description |
 | `make_video` | A short video from a description |
-| `edit_image` | A new picture from one already in Muse, changed as you describe |
-| `animate_image` | A short video from a picture already in Muse |
-| `image_from_video` | A picture (a still, a poster) from a video already in Muse |
+| `edit_image` | A new picture from yours, changed as you describe |
+| `animate_image` | A short video from your picture |
+| `image_from_video` | A picture (a still, a poster) from your video |
 | `get_reply` | What Muse sent after an earlier message, for a slow job |
 
 Pictures come back as images and videos as attached files. Muse can take a
@@ -110,12 +110,14 @@ few minutes for a video: the tools keep the call alive with progress updates
 for up to 280 seconds, and if Muse still isn't done they return an
 `after_seq` for `get_reply` to collect it later.
 
-The `edit_image`, `animate_image` and `image_from_video` tools work on files
-already in Muse's workspace: anything Muse made (its `sandbox://workspace/...`
-path from `read_chat_history`, `get_reply` or a `make_` tool), or that you
-uploaded in the Muse app. Sending a photo from your phone to Muse isn't
-supported yet: muse.ai's upload request isn't known (muse-cli doesn't do it
-either).
+**Your own pictures and videos.** `edit_image`, `animate_image` and
+`image_from_video` take a picture or video clip from your phone, and
+`send_message` can carry one picture, video clip, audio clip or document.
+Batiyao sends it to the tool (at most 8 MB), and the plugin attaches it to
+the message the way muse.ai's web app does: inline in the message, so
+nothing is stored first. Each also takes a file already in Muse instead, by
+its `sandbox://workspace/...` path (from `read_chat_history`, `get_reply` or
+a `make_` tool), which is sent as a reference to that file.
 
 **Read** (change nothing):
 

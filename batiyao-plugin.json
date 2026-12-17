@@ -2,7 +2,7 @@
   "batiyao_plugin": "1.1",
   "name": "muse-agent",
   "display_name": "Muse agent (unofficial)",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Your muse.ai agent in Batiyao: chat with Muse, have it write text and make images and videos (also from its own pictures and videos), and read or manage your chats, feed, goals, ideas, tasks and Muse Mail. Unofficial; signs in with your muse.ai cookie.",
   "author": {
     "name": "abhinavasr",
@@ -357,13 +357,26 @@
     },
     {
       "name": "send_message",
-      "description": "Send a message to your Muse agent and wait for its reply. Muse may act on it, as when you chat in the app.",
+      "description": "Send a message to your Muse agent, optionally with ONE picture, video clip, audio clip or document, and wait for its reply. Muse may act on it, as when you chat in the app.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "text": {
             "type": "string",
             "description": "What to say to Muse"
+          },
+          "file": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "A picture, video clip, audio clip or document to send with it from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name."
+          },
+          "file_path": {
+            "type": "string",
+            "description": "Or, instead of file: the file's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+          },
+          "filename": {
+            "type": "string",
+            "description": "The file's name, e.g. \"beach.jpg\" (optional)"
           },
           "session_id": {
             "type": "string",
@@ -481,13 +494,22 @@
     },
     {
       "name": "edit_image",
-      "description": "Have Muse make a new picture from a picture already in Muse, changed as you describe. The original stays.",
+      "description": "Send ONE picture (PNG, JPEG, WebP, GIF or HEIC, from the phone or already in Muse) and have Muse make a new picture from it, changed as you describe. The original stays. Give image or image_path.",
       "inputSchema": {
         "type": "object",
         "properties": {
+          "image": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The picture from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name."
+          },
           "image_path": {
             "type": "string",
-            "description": "The picture's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+            "description": "Or, instead of image: the picture's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+          },
+          "filename": {
+            "type": "string",
+            "description": "The file's name, e.g. \"beach.jpg\" (optional)"
           },
           "prompt": {
             "type": "string",
@@ -505,7 +527,6 @@
           }
         },
         "required": [
-          "image_path",
           "prompt"
         ]
       },
@@ -516,13 +537,22 @@
     },
     {
       "name": "animate_image",
-      "description": "Have Muse make a short video from a picture already in Muse, moving as you describe.",
+      "description": "Send ONE picture (from the phone or already in Muse) and have Muse make a short video from it, moving as you describe. Give image or image_path.",
       "inputSchema": {
         "type": "object",
         "properties": {
+          "image": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The picture from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name."
+          },
           "image_path": {
             "type": "string",
-            "description": "The picture's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+            "description": "Or, instead of image: the picture's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+          },
+          "filename": {
+            "type": "string",
+            "description": "The file's name, e.g. \"beach.jpg\" (optional)"
           },
           "prompt": {
             "type": "string",
@@ -538,10 +568,7 @@
             "maximum": 280,
             "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
           }
-        },
-        "required": [
-          "image_path"
-        ]
+        }
       },
       "annotations": {
         "readOnlyHint": false,
@@ -550,13 +577,22 @@
     },
     {
       "name": "image_from_video",
-      "description": "Have Muse make a picture from a video already in Muse: a still, a thumbnail or a poster, as you describe.",
+      "description": "Send ONE video clip (MP4, MOV or WebM, from the phone or already in Muse) and have Muse make a picture from it: a still, a thumbnail or a poster, as you describe. Give video or video_path.",
       "inputSchema": {
         "type": "object",
         "properties": {
+          "video": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The video clip from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name."
+          },
           "video_path": {
             "type": "string",
-            "description": "The video's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+            "description": "Or, instead of video: the video clip's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+          },
+          "filename": {
+            "type": "string",
+            "description": "The file's name, e.g. \"beach.jpg\" (optional)"
           },
           "prompt": {
             "type": "string",
@@ -572,10 +608,7 @@
             "maximum": 280,
             "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
           }
-        },
-        "required": [
-          "video_path"
-        ]
+        }
       },
       "annotations": {
         "readOnlyHint": false,

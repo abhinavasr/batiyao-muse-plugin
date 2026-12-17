@@ -2,7 +2,7 @@
 // command, shaped into short rows a small model can read.
 import { GatewayError } from "./gateway.js";
 import { UserError, obj, plain, clamp, when, drop, eventFiles, messageRow, sniffMime, toBase64 } from "./format.js";
-import { sendText, since, waitFor, filesAsContent, withSource } from "./chat.js";
+import { sendText, since, waitFor, filesAsContent, attachment } from "./chat.js";
 
 const MAX_FILE_BYTES = 11 * 1024 * 1024; // base64 of this fits in a 16 MB answer
 
@@ -215,9 +215,9 @@ function waitMs(args, ctx, dflt) {
   return 1000 * (ctx.longCalls ? asked : Math.min(asked, SHORT_WAIT_S));
 }
 
-async function converse(gw, args, ctx, { text, wantFiles, dflt }) {
+async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = [] }) {
   const sessionId = args.session_id || undefined;
-  const baseline = await sendText(gw, { text, sessionId, replyTo: args.reply_to_message_id, nodeId: await ctx.nodeId() });
+  const baseline = await sendText(gw, { text, sessionId, replyTo: args.reply_to_message_id, nodeId: await ctx.nodeId(), attachments });
   ctx.progress?.("Sent to Muse", 0);
   const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt), wantFiles, progress: ctx.progress });
   const summary = drop({
@@ -254,20 +254,27 @@ Object.assign(HANDLERS, {
     return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...content], $structured: summary };
   },
 
-  send_message: async (gw, args, ctx) => converse(gw, args, ctx, { text: need(args, "text", "message"), wantFiles: false, dflt: TEXT_WAIT_S }),
+  send_message: async (gw, args, ctx) => converse(gw, args, ctx, {
+    text: need(args, "text", "message"), wantFiles: false, dflt: TEXT_WAIT_S,
+    attachments: args.file || args.file_path
+      ? [attachment({ data: args.file, path: args.file_path, filename: args.filename, mimeType: args.mime_type }, "any", "file")] : [],
+  }),
   write_text: async (gw, args, ctx) => converse(gw, args, ctx, { text: need(args, "prompt", "text to write"), wantFiles: false, dflt: TEXT_WAIT_S }),
   make_image: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make an image: ${need(args, "prompt", "picture")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
   make_video: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make a video: ${need(args, "prompt", "video")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
   edit_image: async (gw, args, ctx) => converse(gw, args, ctx, {
-    text: withSource(`Make a new image from this image, changed like this: ${need(args, "prompt", "change")}`, need(args, "image_path", "picture"), "image"),
+    attachments: [attachment({ data: args.image, path: args.image_path, filename: args.filename }, "image", "image")],
+    text: `Make a new image from this image, changed like this: ${need(args, "prompt", "change")}`,
     wantFiles: true, dflt: MEDIA_WAIT_S,
   }),
   animate_image: async (gw, args, ctx) => converse(gw, args, ctx, {
-    text: withSource(`Make a short video from this image${args.prompt ? `: ${args.prompt}` : "."}`, need(args, "image_path", "picture"), "image"),
+    attachments: [attachment({ data: args.image, path: args.image_path, filename: args.filename }, "image", "image")],
+    text: `Make a short video from this image${args.prompt ? `: ${args.prompt}` : "."}`,
     wantFiles: true, dflt: MEDIA_WAIT_S,
   }),
   image_from_video: async (gw, args, ctx) => converse(gw, args, ctx, {
-    text: withSource(`Make an image from this video${args.prompt ? `: ${args.prompt}` : ", using its best moment."}`, need(args, "video_path", "video"), "video"),
+    attachments: [attachment({ data: args.video, path: args.video_path, filename: args.filename }, "video", "video")],
+    text: `Make an image from this video${args.prompt ? `: ${args.prompt}` : ", using its best moment."}`,
     wantFiles: true, dflt: MEDIA_WAIT_S,
   }),
 
