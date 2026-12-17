@@ -189,18 +189,14 @@ export const HANDLERS = {
     };
   },
 
-  async get_file(gw, args) {
+  async get_file(gw, args, ctx = {}) {
     const path = need(args, "path", "file");
-    const bytes = await gw.downloadFile(path);
-    if (bytes.length > MAX_FILE_BYTES) throw new UserError(`That file is ${(bytes.length / 1048576).toFixed(1)} MB, too big to send here. Open it in muse.ai.`);
+    const { content, skipped, note } = await filesAsContent(gw, [{ path }], { budget: MAX_FILE_BYTES, appFiles: ctx.files, longCall: ctx.longCalls });
+    if (skipped.length) throw new UserError(note);
     const name = decodeURIComponent(path.split("?")[0].split("/").pop() || "file");
-    const mimeType = sniffMime(bytes, name);
-    const data = toBase64(bytes);
-    const content = mimeType.startsWith("image/") ? { type: "image", data, mimeType }
-      : mimeType.startsWith("audio/") ? { type: "audio", data, mimeType }
-      : { type: "resource", resource: { uri: path, mimeType, blob: data } };
-    return { $content: [{ type: "text", text: `${name} (${mimeType}, ${bytes.length} bytes)` }, content] };
+    return { $content: [{ type: "text", text: name }, ...content] };
   },
+
 };
 
 
@@ -265,7 +261,7 @@ async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = []
   });
   withIds(summary, got.files);
   if (!wantFiles || !got.files.length) return summary;
-  const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files);
+  const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls });
   if (skipped.length) { summary.not_attached = skipped; summary.note = [summary.note, skipNote].filter(Boolean).join(" "); }
   return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...(skipNote ? [{ type: "text", text: skipNote }] : []), ...content], $structured: summary };
 }
@@ -273,7 +269,7 @@ async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = []
 const ACTIONS = { pin: "pin", unpin: "unpin", archive: "archive", unarchive: "unarchive" };
 
 Object.assign(HANDLERS, {
-  async get_reply(gw, args) {
+  async get_reply(gw, args, ctx = {}) {
     const job = parseJob(args);
     const got = await since(gw, job.sessionId, job.afterSeq, 30);
     const summary = drop({
@@ -286,7 +282,7 @@ Object.assign(HANDLERS, {
     });
     withIds(summary, got.files);
     if (args.include_files === false || !got.files.length) return summary;
-    const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files);
+    const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls });
     if (skipped.length) { summary.not_attached = skipped; summary.note = [summary.note, skipNote].filter(Boolean).join(" "); }
     return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...(skipNote ? [{ type: "text", text: skipNote }] : []), ...content], $structured: summary };
   },

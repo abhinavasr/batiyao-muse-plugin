@@ -253,3 +253,65 @@ test("a file too big to bring in is explained in plain words", async () => {
   assert.deepEqual(out.skipped, [{ path: "sandbox://workspace/out/big.mp4", kind: "video", reason: "too_big", bytes: 13_261_505 }]);
   assert.match(out.note, /^The video is 12\.6 MB, more than Batiyao can bring in here; open it in the Muse app or at muse\.ai/);
 });
+
+// Batiyao's spec 1.3 files API, as the app behaves: open → write → close
+// gives a batiyao-file: address; refusals are TypeErrors.
+function appFilesFake({ refuseClose = false } = {}) {
+  const made = [];
+  return {
+    made,
+    async open({ mimeType, name }) {
+      const f = { mimeType, name, size: 0, closed: false, aborted: false };
+      made.push(f);
+      return {
+        async write(chunk) { if (!(chunk instanceof Uint8Array)) throw new TypeError("files: write takes bytes"); f.size += chunk.length; },
+        async close() { if (refuseClose) throw new TypeError("files: that isn't a video"); f.closed = true; return `batiyao-file:${made.length}`; },
+        async abort() { f.aborted = true; },
+      };
+    },
+  };
+}
+
+test("a big video is handed to the app piece by piece and linked, not skipped", async () => {
+  const total = 13_261_505;
+  const gw = {
+    async downloadFile(path, timeoutMs, { sink } = {}) {
+      assert.ok(sink, "streams");
+      for (let sent = 0; sent < total; sent += 65_000) sink(new Uint8Array(Math.min(65_000, total - sent)));
+      return new Uint8Array(0);
+    },
+  };
+  const app = appFilesFake();
+  const out = await filesAsContent(gw, [{ path: "sandbox://workspace/out/dance.mp4", mime: "video/mp4", bytes: total }], { appFiles: app, longCall: true });
+  assert.deepEqual(out.skipped, []);
+  assert.deepEqual(out.content, [{ type: "resource_link", uri: "batiyao-file:1", mimeType: "video/mp4", name: "dance.mp4" }]);
+  assert.equal(app.made[0].size, total);
+  assert.ok(app.made[0].closed);
+});
+
+test("a small picture stays inline; a file the app refuses falls back with a note", async () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+  const gw = { async downloadFile(path, t, { sink } = {}) { if (sink) { sink(new Uint8Array(1000)); return new Uint8Array(0); } return png; } };
+  const app = appFilesFake();
+  const small = await filesAsContent(gw, [{ path: "sandbox://workspace/a.png", mime: "image/png", bytes: png.length }], { appFiles: app });
+  assert.equal(small.content[0].type, "image");
+  assert.equal(app.made.length, 0);
+
+  const refusing = appFilesFake({ refuseClose: true });
+  const big = await filesAsContent(gw, [{ path: "sandbox://workspace/b.mp4", mime: "video/mp4", bytes: 20_000_000 }], { appFiles: refusing });
+  assert.equal(big.content.length, 0);
+  assert.equal(big.skipped[0].reason, "too_big");
+  assert.match(big.note, /The video is 19\.1 MB/);
+});
+
+test("make_video hands its video to the app through the tunnel", async () => {
+  const { fake } = chatFake();
+  const g = gwOf(fake);
+  const app = appFilesFake();
+  const out = await HANDLERS.make_video(g, { prompt: "waves" }, ctx({ files: app }));
+  const link = out.$content.find((x) => x.type === "resource_link");
+  assert.deepEqual(link, { type: "resource_link", uri: "batiyao-file:1", mimeType: "video/mp4", name: "clip.mp4" });
+  assert.ok(app.made[0].size > 0 && app.made[0].closed);
+  assert.equal(out.$structured.video_id, "sandbox://workspace/out/clip.mp4");
+  g.close();
+});

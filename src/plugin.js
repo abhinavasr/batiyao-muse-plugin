@@ -5,7 +5,7 @@ import { Gateway, AuthError, GatewayError, TimeoutError } from "./gateway.js";
 import { TOOL_DEFS } from "./tool-defs.js";
 import { HANDLERS, UserError } from "./tools.js";
 
-const SERVER_INFO = { name: "muse-agent", version: "0.3.4" };
+const SERVER_INFO = { name: "muse-agent", version: "0.4.0" };
 const log = (msg) => console.log(msg);
 
 let gateway = null;
@@ -55,7 +55,9 @@ async function callTool(name, args, meta) {
   try {
     const gw = gatewayFor(batiyao.plugin.config);
     const progress = progressFor(meta?.progressToken);
-    const ctx = { progress, longCalls: Boolean(progress), nodeId };
+    // Spec 1.3: files handed to the app; an older app has none.
+    const files = typeof batiyao.plugin.files?.open === "function" ? batiyao.plugin.files : null;
+    const ctx = { progress, longCalls: Boolean(progress), nodeId, files };
     const out = await handler(gw, args && typeof args === "object" ? args : {}, ctx);
     if (out?.$content) return { content: out.$content, ...(out.$structured ? { structuredContent: out.$structured } : {}) };
     return { content: [{ type: "text", text: JSON.stringify(out, null, 1) }], structuredContent: out };

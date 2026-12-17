@@ -88,16 +88,41 @@ export async function waitFor(gw, { sessionId, baseline, waitMs, wantFiles, prog
 // Downloads files and turns them into MCP content: images and sounds as
 // such, anything else (video) as an embedded resource. Stays under the
 // answer limit; files that don't fit are listed by path instead.
-export async function filesAsContent(gw, files, budget = MAX_INLINE_BYTES) {
+// Files Muse made, as answer content. Small pictures and sounds go inline
+// as image/audio content. Anything bigger is handed to the app (spec 1.3,
+// batiyao.plugin.files) piece by piece as it arrives from Muse, and the
+// answer links to it. Without that, files fit in `budget` go inline and the
+// rest are listed with a note saying why.
+const SMALL_BYTES = 3 * 1024 * 1024;
+const HANDOFF = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/quicktime", "video/webm",
+  "audio/mpeg", "audio/mp4", "audio/aac", "audio/wav", "audio/ogg", "application/pdf", "text/plain"]);
+const HANDOFF_FILE_MAX = 100 * 1024 * 1024, HANDOFF_CALL_MAX = 200 * 1024 * 1024, HANDOFF_COUNT_MAX = 10;
+
+export async function filesAsContent(gw, files, { budget = MAX_INLINE_BYTES, appFiles = null, longCall = false } = {}) {
   const content = [], skipped = [];
+  let handed = 0, handedBytes = 0;
   const skip = (f, reason, bytes) => skipped.push({ path: f.path, kind: kindWord(f), reason, ...(bytes ? { bytes } : {}) });
   for (const f of files) {
+    const name = decodeURIComponent(f.path.split("?")[0].split("/").pop() || "file");
+    const guess = sniffMime(new Uint8Array(0), name, f.mime);
+    const smallKind = guess.startsWith("image/") || guess.startsWith("audio/");
+    const canHand = appFiles && HANDOFF.has(guess) && handed < HANDOFF_COUNT_MAX
+      && !(f.bytes > HANDOFF_FILE_MAX) && !(f.bytes && handedBytes + f.bytes > HANDOFF_CALL_MAX);
+    if (canHand && !(smallKind && f.bytes && f.bytes <= SMALL_BYTES)) {
+      const got = await handOver(gw, appFiles, f.path, guess, name, longCall);
+      if (got.uri) {
+        handed++; handedBytes += got.bytes;
+        content.push({ type: "resource_link", uri: got.uri, mimeType: guess, name });
+        continue;
+      }
+      if (got.bytes === undefined) { skip(f, "unavailable"); continue; }
+      // refused by the app (a limit, or a kind it wouldn't take): fall back below
+    }
     if (f.bytes && f.bytes > budget) { skip(f, "too_big", f.bytes); continue; }
     let bytes;
     try { bytes = await gw.downloadFile(f.path); } catch { skip(f, "unavailable"); continue; }
     if (bytes.length > budget) { skip(f, "too_big", bytes.length); continue; }
     budget -= bytes.length;
-    const name = decodeURIComponent(f.path.split("/").pop() || "file");
     const mimeType = sniffMime(bytes, name, f.mime);
     const data = toBase64(bytes);
     content.push(mimeType.startsWith("image/") ? { type: "image", data, mimeType }
@@ -105,6 +130,29 @@ export async function filesAsContent(gw, files, budget = MAX_INLINE_BYTES) {
       : { type: "resource", resource: { uri: f.path, mimeType, blob: data } });
   }
   return { content, skipped, note: skippedNote(skipped) };
+}
+
+// Streams one file from Muse into a file the app keeps. { uri, bytes } when
+// handed over; { bytes } when the app refused it; {} when Muse didn't send it.
+async function handOver(gw, appFiles, path, mimeType, name, longCall) {
+  let file;
+  try { file = await appFiles.open({ mimeType, name }); } catch { return { bytes: 0 }; }
+  let written = 0, writes = Promise.resolve(), refused = null;
+  const sink = (chunk) => {
+    const piece = chunk.slice(); // the tunnel reuses nothing, but the app may keep it
+    written += piece.length;
+    writes = writes.then(() => (refused ? undefined : file.write(piece))).catch((e) => { refused ??= e; });
+  };
+  try {
+    await gw.downloadFile(path, longCall ? 240_000 : 50_000, { sink, longCall });
+    await writes;
+  } catch {
+    await writes;
+    try { await file.abort(); } catch { /* already gone */ }
+    return {};
+  }
+  if (refused) { try { await file.abort(); } catch { /* already gone */ } return { bytes: written }; }
+  try { return { uri: await file.close(), bytes: written }; } catch { return { bytes: written }; }
 }
 
 function kindWord(f) {

@@ -15,6 +15,7 @@ const RETRYABLE = new Set([502, 503, 504]);
 const TOKEN_TTL_MS = 14 * 60 * 1000; // muse-cli reuses tokens for up to 15 minutes
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 50_000; // leaves room inside one 60 s tools/call
+const LONG_TIMEOUT_MS = 240_000; // inside the 300 s a call with progress gets
 
 export class AuthError extends Error {}
 export class GatewayError extends Error {
@@ -238,7 +239,10 @@ export class Gateway {
   // -- requests ------------------------------------------------------------
   // untilHeaders: answer as soon as the response starts (a 2xx status), for
   // streams such as chat.stream whose body only echoes what was sent.
-  async request(method, { pathParams, body, query, timeoutMs, untilHeaders = false } = {}) {
+  // sink(chunk): a 2xx body goes to it piece by piece instead of being kept
+  // (the answer is then empty). longCall: a tools/call kept alive by
+  // progress, so the request may take up to LONG_TIMEOUT_MS.
+  async request(method, { pathParams, body, query, timeoutMs, untilHeaders = false, sink, longCall = false } = {}) {
     const route = typeof method === "string" ? ROUTES[method] : method;
     if (!route) throw new Error(`unknown gateway method ${method}`);
     if (route.http === "GET" && body && typeof body === "object") { query = { ...body, ...(query ?? {}) }; body = undefined; }
@@ -246,11 +250,11 @@ export class Gateway {
     const raw = body === undefined || body === null ? new Uint8Array(0) : body instanceof Uint8Array ? body : enc.encode(JSON.stringify(body));
     const headers = [["x-request-id", uuid4()]];
     if (raw.length) headers.push(["content-type", "application/json"]);
-    const timeout = Math.min(timeoutMs ?? route.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
+    const timeout = Math.min(timeoutMs ?? route.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS, longCall ? LONG_TIMEOUT_MS : MAX_TIMEOUT_MS);
     const req = { verb: route.http, path: buildPath(route, pathParams, query), headers, body: raw };
     const service = SERVICE_IDS[route.service ?? "daemon"] ?? 0;
     const conn = await this.connection();
-    return conn.exchange(service, req, timeout, route.method, untilHeaders);
+    return conn.exchange(service, req, timeout, route.method, untilHeaders, sink);
   }
 
   async callJson(method, opts) {
@@ -264,8 +268,8 @@ export class Gateway {
   }
 
   // A file in the agent's sandbox: sandbox://workspace/..., a /media/raw/ path or a media URL.
-  async downloadFile(ref, timeoutMs = 50_000) {
-    return this.request({ method: "media.raw", http: "GET", path: mediaPath(ref) }, { timeoutMs });
+  async downloadFile(ref, timeoutMs = 50_000, { sink, longCall } = {}) {
+    return this.request({ method: "media.raw", http: "GET", path: mediaPath(ref) }, { timeoutMs, sink, longCall });
   }
 
   close() {
@@ -346,13 +350,22 @@ class Tunnel {
     this.streams.clear();
   }
 
-  exchange(service, req, timeoutMs, name, untilHeaders = false) {
+  exchange(service, req, timeoutMs, name, untilHeaders = false, sink = null) {
     return new Promise((resolve, reject) => {
       if (!this.open) { reject(new GatewayError(-1, "The connection to your Muse agent closed. Try again.")); return; }
       const sid = this.nextStream++;
       let status = null;
       let settled = false;
       const body = [];
+      let sinkError = null;
+      // A 2xx body goes to the sink, if there is one; an error's is kept.
+      const take = (chunk) => {
+        if (!chunk.length) return;
+        if (sink && status >= 200 && status < 300) {
+          if (sinkError) return;
+          try { sink(chunk); } catch (e) { sinkError = e; }
+        } else body.push(chunk);
+      };
       const finish = (err) => {
         clearTimeout(timer);
         this.streams.delete(sid);
@@ -360,14 +373,15 @@ class Tunnel {
         settled = true;
         if (err) { reject(err); return; }
         const data = concatBytes(body);
-        if (status < 200 || status >= 300) reject(new GatewayError(status, describeError(status, data, name)));
+        if (sinkError) reject(sinkError);
+        else if (status < 200 || status >= 300) reject(new GatewayError(status, describeError(status, data, name)));
         else resolve(data);
       };
       let timer = setTimeout(() => finish(new TimeoutError(`Muse didn't finish answering ${name} in ${Math.round(timeoutMs / 1000)} seconds.`)), timeoutMs);
       this.streams.set(sid, (f) => {
         if (f.kind === "response") {
           status = f.status;
-          if (f.body.length) body.push(f.body);
+          take(f.body);
           if (f.endBody) finish();
           else if (untilHeaders && status >= 200 && status < 300 && !settled) {
             // Answer now; keep the stream registered so the rest drains quietly.
@@ -377,7 +391,7 @@ class Tunnel {
             timer = setTimeout(() => this.streams.delete(sid), 600_000);
           }
         } else if (f.kind === "body_chunk" && status !== null) {
-          if (f.data.length) body.push(f.data);
+          take(f.data);
           if (f.endBody) finish();
         } else if (f.kind === "reset") {
           finish(new GatewayError(-1, `Muse cancelled the request (${f.reason || f.code}).`));

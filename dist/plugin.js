@@ -6025,6 +6025,7 @@
   var TOKEN_TTL_MS = 14 * 60 * 1e3;
   var DEFAULT_TIMEOUT_MS = 3e4;
   var MAX_TIMEOUT_MS = 5e4;
+  var LONG_TIMEOUT_MS = 24e4;
   var AuthError = class extends Error {
   };
   var GatewayError = class extends Error {
@@ -6262,7 +6263,10 @@
     // -- requests ------------------------------------------------------------
     // untilHeaders: answer as soon as the response starts (a 2xx status), for
     // streams such as chat.stream whose body only echoes what was sent.
-    async request(method, { pathParams, body, query, timeoutMs, untilHeaders = false } = {}) {
+    // sink(chunk): a 2xx body goes to it piece by piece instead of being kept
+    // (the answer is then empty). longCall: a tools/call kept alive by
+    // progress, so the request may take up to LONG_TIMEOUT_MS.
+    async request(method, { pathParams, body, query, timeoutMs, untilHeaders = false, sink, longCall = false } = {}) {
       const route = typeof method === "string" ? ROUTES[method] : method;
       if (!route) throw new Error(`unknown gateway method ${method}`);
       if (route.http === "GET" && body && typeof body === "object") {
@@ -6273,11 +6277,11 @@
       const raw = body === void 0 || body === null ? new Uint8Array(0) : body instanceof Uint8Array ? body : enc2.encode(JSON.stringify(body));
       const headers = [["x-request-id", uuid4()]];
       if (raw.length) headers.push(["content-type", "application/json"]);
-      const timeout = Math.min(timeoutMs ?? route.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
+      const timeout = Math.min(timeoutMs ?? route.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS, longCall ? LONG_TIMEOUT_MS : MAX_TIMEOUT_MS);
       const req = { verb: route.http, path: buildPath(route, pathParams, query), headers, body: raw };
       const service = SERVICE_IDS[route.service ?? "daemon"] ?? 0;
       const conn = await this.connection();
-      return conn.exchange(service, req, timeout, route.method, untilHeaders);
+      return conn.exchange(service, req, timeout, route.method, untilHeaders, sink);
     }
     async callJson(method, opts) {
       const raw = await this.request(method, opts);
@@ -6291,8 +6295,8 @@
       return d && typeof d === "object" && "result" in d ? d.result : d;
     }
     // A file in the agent's sandbox: sandbox://workspace/..., a /media/raw/ path or a media URL.
-    async downloadFile(ref, timeoutMs = 5e4) {
-      return this.request({ method: "media.raw", http: "GET", path: mediaPath(ref) }, { timeoutMs });
+    async downloadFile(ref, timeoutMs = 5e4, { sink, longCall } = {}) {
+      return this.request({ method: "media.raw", http: "GET", path: mediaPath(ref) }, { timeoutMs, sink, longCall });
     }
     close() {
       this.conn?.then((c) => c.ws.close(), () => {
@@ -6366,7 +6370,7 @@
       for (const handler of this.streams.values()) handler({ kind: "closed" });
       this.streams.clear();
     }
-    exchange(service, req, timeoutMs, name, untilHeaders = false) {
+    exchange(service, req, timeoutMs, name, untilHeaders = false, sink = null) {
       return new Promise((resolve, reject) => {
         if (!this.open) {
           reject(new GatewayError(-1, "The connection to your Muse agent closed. Try again."));
@@ -6376,6 +6380,18 @@
         let status = null;
         let settled = false;
         const body = [];
+        let sinkError = null;
+        const take = (chunk) => {
+          if (!chunk.length) return;
+          if (sink && status >= 200 && status < 300) {
+            if (sinkError) return;
+            try {
+              sink(chunk);
+            } catch (e) {
+              sinkError = e;
+            }
+          } else body.push(chunk);
+        };
         const finish = (err) => {
           clearTimeout(timer);
           this.streams.delete(sid);
@@ -6386,14 +6402,15 @@
             return;
           }
           const data = concatBytes4(body);
-          if (status < 200 || status >= 300) reject(new GatewayError(status, describeError(status, data, name)));
+          if (sinkError) reject(sinkError);
+          else if (status < 200 || status >= 300) reject(new GatewayError(status, describeError(status, data, name)));
           else resolve(data);
         };
         let timer = setTimeout(() => finish(new TimeoutError(`Muse didn't finish answering ${name} in ${Math.round(timeoutMs / 1e3)} seconds.`)), timeoutMs);
         this.streams.set(sid, (f) => {
           if (f.kind === "response") {
             status = f.status;
-            if (f.body.length) body.push(f.body);
+            take(f.body);
             if (f.endBody) finish();
             else if (untilHeaders && status >= 200 && status < 300 && !settled) {
               settled = true;
@@ -6402,7 +6419,7 @@
               timer = setTimeout(() => this.streams.delete(sid), 6e5);
             }
           } else if (f.kind === "body_chunk" && status !== null) {
-            if (f.data.length) body.push(f.data);
+            take(f.data);
             if (f.endBody) finish();
           } else if (f.kind === "reset") {
             finish(new GatewayError(-1, `Muse cancelled the request (${f.reason || f.code}).`));
@@ -6941,10 +6958,48 @@
     }
     return { ...state, finished: wantFiles ? state.files.length > 0 : state.reply !== null };
   }
-  async function filesAsContent(gw, files, budget = MAX_INLINE_BYTES) {
+  var SMALL_BYTES = 3 * 1024 * 1024;
+  var HANDOFF = /* @__PURE__ */ new Set([
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "video/mp4",
+    "video/quicktime",
+    "video/webm",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/aac",
+    "audio/wav",
+    "audio/ogg",
+    "application/pdf",
+    "text/plain"
+  ]);
+  var HANDOFF_FILE_MAX = 100 * 1024 * 1024;
+  var HANDOFF_CALL_MAX = 200 * 1024 * 1024;
+  var HANDOFF_COUNT_MAX = 10;
+  async function filesAsContent(gw, files, { budget = MAX_INLINE_BYTES, appFiles = null, longCall = false } = {}) {
     const content = [], skipped = [];
+    let handed = 0, handedBytes = 0;
     const skip = (f, reason, bytes) => skipped.push({ path: f.path, kind: kindWord(f), reason, ...bytes ? { bytes } : {} });
     for (const f of files) {
+      const name = decodeURIComponent(f.path.split("?")[0].split("/").pop() || "file");
+      const guess = sniffMime(new Uint8Array(0), name, f.mime);
+      const smallKind = guess.startsWith("image/") || guess.startsWith("audio/");
+      const canHand = appFiles && HANDOFF.has(guess) && handed < HANDOFF_COUNT_MAX && !(f.bytes > HANDOFF_FILE_MAX) && !(f.bytes && handedBytes + f.bytes > HANDOFF_CALL_MAX);
+      if (canHand && !(smallKind && f.bytes && f.bytes <= SMALL_BYTES)) {
+        const got = await handOver(gw, appFiles, f.path, guess, name, longCall);
+        if (got.uri) {
+          handed++;
+          handedBytes += got.bytes;
+          content.push({ type: "resource_link", uri: got.uri, mimeType: guess, name });
+          continue;
+        }
+        if (got.bytes === void 0) {
+          skip(f, "unavailable");
+          continue;
+        }
+      }
       if (f.bytes && f.bytes > budget) {
         skip(f, "too_big", f.bytes);
         continue;
@@ -6961,12 +7016,50 @@
         continue;
       }
       budget -= bytes.length;
-      const name = decodeURIComponent(f.path.split("/").pop() || "file");
       const mimeType = sniffMime(bytes, name, f.mime);
       const data = toBase64(bytes);
       content.push(mimeType.startsWith("image/") ? { type: "image", data, mimeType } : mimeType.startsWith("audio/") ? { type: "audio", data, mimeType } : { type: "resource", resource: { uri: f.path, mimeType, blob: data } });
     }
     return { content, skipped, note: skippedNote(skipped) };
+  }
+  async function handOver(gw, appFiles, path, mimeType, name, longCall) {
+    let file;
+    try {
+      file = await appFiles.open({ mimeType, name });
+    } catch {
+      return { bytes: 0 };
+    }
+    let written = 0, writes = Promise.resolve(), refused = null;
+    const sink = (chunk) => {
+      const piece = chunk.slice();
+      written += piece.length;
+      writes = writes.then(() => refused ? void 0 : file.write(piece)).catch((e) => {
+        refused ??= e;
+      });
+    };
+    try {
+      await gw.downloadFile(path, longCall ? 24e4 : 5e4, { sink, longCall });
+      await writes;
+    } catch {
+      await writes;
+      try {
+        await file.abort();
+      } catch {
+      }
+      return {};
+    }
+    if (refused) {
+      try {
+        await file.abort();
+      } catch {
+      }
+      return { bytes: written };
+    }
+    try {
+      return { uri: await file.close(), bytes: written };
+    } catch {
+      return { bytes: written };
+    }
   }
   function kindWord(f) {
     const t = f.mime || sniffMime(new Uint8Array(0), f.path.split("?")[0], void 0);
@@ -7243,15 +7336,12 @@
         }))
       };
     },
-    async get_file(gw, args) {
+    async get_file(gw, args, ctx = {}) {
       const path = need(args, "path", "file");
-      const bytes = await gw.downloadFile(path);
-      if (bytes.length > MAX_FILE_BYTES) throw new UserError(`That file is ${(bytes.length / 1048576).toFixed(1)} MB, too big to send here. Open it in muse.ai.`);
+      const { content, skipped, note } = await filesAsContent(gw, [{ path }], { budget: MAX_FILE_BYTES, appFiles: ctx.files, longCall: ctx.longCalls });
+      if (skipped.length) throw new UserError(note);
       const name = decodeURIComponent(path.split("?")[0].split("/").pop() || "file");
-      const mimeType = sniffMime(bytes, name);
-      const data = toBase64(bytes);
-      const content = mimeType.startsWith("image/") ? { type: "image", data, mimeType } : mimeType.startsWith("audio/") ? { type: "audio", data, mimeType } : { type: "resource", resource: { uri: path, mimeType, blob: data } };
-      return { $content: [{ type: "text", text: `${name} (${mimeType}, ${bytes.length} bytes)` }, content] };
+      return { $content: [{ type: "text", text: name }, ...content] };
     }
   };
   var TEXT_WAIT_S = 120;
@@ -7302,7 +7392,7 @@
     });
     withIds(summary, got.files);
     if (!wantFiles || !got.files.length) return summary;
-    const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files);
+    const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls });
     if (skipped.length) {
       summary.not_attached = skipped;
       summary.note = [summary.note, skipNote].filter(Boolean).join(" ");
@@ -7311,7 +7401,7 @@
   }
   var ACTIONS = { pin: "pin", unpin: "unpin", archive: "archive", unarchive: "unarchive" };
   Object.assign(HANDLERS, {
-    async get_reply(gw, args) {
+    async get_reply(gw, args, ctx = {}) {
       const job = parseJob(args);
       const got = await since(gw, job.sessionId, job.afterSeq, 30);
       const summary = drop({
@@ -7326,7 +7416,7 @@
       });
       withIds(summary, got.files);
       if (args.include_files === false || !got.files.length) return summary;
-      const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files);
+      const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls });
       if (skipped.length) {
         summary.not_attached = skipped;
         summary.note = [summary.note, skipNote].filter(Boolean).join(" ");
@@ -7437,7 +7527,7 @@
   });
 
   // src/plugin.js
-  var SERVER_INFO = { name: "muse-agent", version: "0.3.4" };
+  var SERVER_INFO = { name: "muse-agent", version: "0.4.0" };
   var log = (msg) => console.log(msg);
   var gateway = null;
   function gatewayFor(config) {
@@ -7480,7 +7570,8 @@
     try {
       const gw = gatewayFor(batiyao.plugin.config);
       const progress = progressFor(meta?.progressToken);
-      const ctx = { progress, longCalls: Boolean(progress), nodeId };
+      const files = typeof batiyao.plugin.files?.open === "function" ? batiyao.plugin.files : null;
+      const ctx = { progress, longCalls: Boolean(progress), nodeId, files };
       const out = await handler(gw, args && typeof args === "object" ? args : {}, ctx);
       if (out?.$content) return { content: out.$content, ...out.$structured ? { structuredContent: out.$structured } : {} };
       return { content: [{ type: "text", text: JSON.stringify(out, null, 1) }], structuredContent: out };

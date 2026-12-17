@@ -27,7 +27,8 @@ random device id that Muse's chat expects with each message (as muse-cli
 keeps one). No messages, files or logs of them. While it's switched on it holds your sign-in tokens and the open
 connection in memory; both go when it's switched off or Batiyao closes.
 Answers, pictures and videos go to Batiyao AI on your phone, which shows
-them to you. Everything you ask Muse to make is also kept in your muse.ai
+them to you; bigger files (videos) are handed to Batiyao as files it keeps
+on your phone, like any video it makes. Everything you ask Muse to make is also kept in your muse.ai
 account, as when you use the Muse app.
 
 **muse.ai.** muse.ai's own privacy policy and terms apply to your account and

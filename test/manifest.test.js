@@ -12,7 +12,7 @@ const LIMITS = { files: 20 * 1024 * 1024, entry: 5 * 1024 * 1024, icon: 256 * 10
 const TYPES = [".js", ".mjs", ".wasm", ".json", ".txt", ".md", ".png"];
 
 test("identity fields", () => {
-  assert.equal(m.batiyao_plugin, "1.1");
+  assert.equal(m.batiyao_plugin, "1.3");
   assert.match(m.name, /^[a-z0-9-]{3,40}$/);
   assert.ok(m.display_name.length >= 1 && m.display_name.length <= 40, "display_name: 1 to 40 characters");
   assert.ok(m.description.length >= 1 && m.description.length <= 300, `description: ${m.description.length} characters, at most 300`);

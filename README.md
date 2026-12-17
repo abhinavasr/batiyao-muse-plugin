@@ -21,7 +21,8 @@ deletes; the three `delete_` tools are the only ones that delete.
 
 2. Before switching it on, paste your muse.ai session cookie into its
    **muse.ai session cookie** setting (see below).
-3. Switch it on and ask Batiyao AI, for example "ask Muse to plan my
+3. Needs a Batiyao with AI plugin spec 1.3 (for the 1.1-only app, use
+   release v0.3.4). Switch it on and ask Batiyao AI, for example "ask Muse to plan my
    weekend", "make a Muse picture of a lighthouse at dusk", or "what's in my
    Muse feed today?".
 
@@ -105,7 +106,11 @@ doesn't open sign-in pages for plugins, so there is no in-app sign-in.
 | `image_from_video` | A picture (a still, a poster) from your video |
 | `get_reply` | What Muse sent after an earlier message, for a slow job |
 
-Pictures come back as images and videos as attached files. Muse can take a
+Small pictures and sounds come back inline. Videos and anything bigger are
+handed to Batiyao as files of their own (spec 1.3), streamed from Muse piece
+by piece, up to 100 MB each: you can play, save and share them as with any
+video Batiyao makes. On a Batiyao without spec 1.3, files over 11 MB aren't
+shown, and the answer says so. Muse can take a
 few minutes for a video: the tools keep the call alive with progress updates
 for up to 280 seconds, and if Muse still isn't done they return a
 `job_id` for `get_reply` to collect it later.
