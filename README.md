@@ -27,20 +27,68 @@ deletes; the three `delete_` tools are the only ones that delete.
 
 ### Getting your session cookie
 
-muse.ai has no API keys, so the plugin signs in the way muse-cli does: with
-the `hatch_sess` cookie from a browser where you're signed in to muse.ai.
+muse.ai has no API keys or sign-in for other apps, so the plugin signs in the
+way muse-cli does: with the `hatch_sess` cookie from a browser where you're
+signed in to muse.ai. You need a computer for this; see
+[On a phone](#on-a-phone) for why.
 
-1. On a computer, sign in at https://muse.ai.
-2. Open the developer tools (F12) → **Application** (Chrome) or **Storage**
-   (Firefox) → **Cookies** → `https://muse.ai`.
-3. Copy the value of `hatch_sess` and paste it into the setting.
+**Chrome, Edge, Brave or Arc**
 
-The setting also takes a whole cookie line (`hatch_sess=…; other=…`), a JSON
-object of cookies, or a Netscape cookie jar such as muse-cli's
-`~/.config/muse-cli/cookies.txt`. Batiyao keeps it in the phone's secure
-storage and sends it only to `https://muse.ai`. The cookie gives full access
-to your muse.ai account, so treat it like a password. When muse.ai signs you
-out, the tools say so; paste a fresh cookie.
+1. Sign in at https://muse.ai.
+2. Open the developer tools: F12, or Cmd+Option+I on a Mac.
+3. Open the **Application** tab, then **Storage → Cookies →
+   `https://muse.ai`** in the left column.
+4. Click the `hatch_sess` row and copy its **Value** (double-click the value
+   cell, then copy).
+
+**Firefox**
+
+1. Sign in at https://muse.ai.
+2. Open the developer tools: F12, or Cmd+Option+I on a Mac.
+3. Open the **Storage** tab, then **Cookies → `https://muse.ai`**.
+4. Click the `hatch_sess` row and copy its **Value**.
+
+**Safari on a Mac**
+
+1. Turn on **Safari → Settings → Advanced → Show features for web
+   developers**.
+2. Sign in at https://muse.ai, then **Develop → Show Web Inspector**.
+3. Open the **Storage** tab, then **Cookies → muse.ai**, and copy the value
+   of `hatch_sess`.
+
+**Already use muse-cli?** Run `muse-cli auth export`. It saves your login to
+`~/.config/muse-cli/cookies.txt`, and the setting takes that whole file as
+pasted text.
+
+**Then, on your phone:**
+
+1. Get the value to your phone in a way only you can read, such as a note to
+   yourself or your password manager. Don't send it in a chat or by email.
+2. In Batiyao, open **Connectors → Muse agent (unofficial)**.
+3. Paste it into **muse.ai session cookie (hatch_sess)**. The value alone is
+   enough; `hatch_sess=…`, a whole cookie line (`hatch_sess=…; other=…`), a
+   JSON object of cookies, or a cookie jar file all work too.
+4. Delete the copy you made in step 1.
+
+#### On a phone
+
+Mobile Safari and Chrome have no developer tools: on iPhone, reading cookies
+needs a Mac connected for Safari's Web Inspector. `hatch_sess` is an HttpOnly
+cookie, so no bookmarklet or script on the page can read it either. Batiyao
+doesn't open sign-in pages for plugins, so there is no in-app sign-in.
+
+#### Keep it safe
+
+- **It is a full login.** Anyone with the cookie can use your muse.ai
+  account. Treat it like a password.
+- Batiyao keeps it in the phone's secure storage, never shows it again, and
+  sends it only to `https://muse.ai`.
+- **It expires.** When muse.ai signs you out, the tools say so: copy a fresh
+  cookie the same way. If muse.ai refreshes it, the plugin uses the new one
+  until it is switched off.
+- **To cut off access**, remove the plugin or clear the setting in Batiyao,
+  and sign out of muse.ai in the browser you copied it from, which should
+  end that session (this plugin can't confirm muse.ai does).
 
 ## Tools
 
