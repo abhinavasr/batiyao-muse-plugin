@@ -1,0 +1,159 @@
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { Gateway } from "../src/gateway.js";
+import { HANDLERS } from "../src/tools.js";
+import { TIMING, isReply } from "../src/chat.js";
+import { fakeMuse } from "./fake-muse.js";
+
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7]);
+const MP4 = Uint8Array.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 1, 2]);
+
+beforeEach(() => Object.assign(TIMING, { poll: 10, settle: 80, progressEvery: 20 }));
+
+// A chat that behaves like Muse's: chat.stream adds the user's message, then
+// a proactive push, the reply, and (for media requests) a presentation event
+// with the file a little later, as the real server does.
+function chatFake({ makesMedia = true, replyAfter = 20, mediaAfter = 50, noReply = false } = {}) {
+  const events = [{ seq: 5, event_name: "message.assistant", payload: { message_id: "old", display_text: "old reply", status: "completed" } }];
+  let seq = 5;
+  const push = (e) => events.push({ seq: ++seq, ...e });
+  const streams = [];
+  const fake = fakeMuse({
+    routes: {
+      "GET /chat/history": ({ query }) => [200, { chat_events: [...events].reverse().slice(0, Number(query.get("limit"))) }],
+      "POST /chat/stream": ({ body }) => {
+        const b = JSON.parse(body);
+        streams.push(b);
+        const text = b.items[0].text;
+        push({ event_name: "message.user", payload: { message_id: `u${seq + 1}`, display_text: text } });
+        const userId = `u${seq}`;
+        if (!noReply) {
+          setTimeout(() => {
+            push({ event_name: "message.assistant", reply_to_message_id: "push1", payload: { message_id: "push1", display_text: "Telegram draft", status: "completed" } });
+            push({ event_name: "message.assistant", payload: { message_id: `a${seq + 1}`, reply_to_message_id: userId, display_text: `Done: ${text}`, status: "completed" } });
+          }, replyAfter);
+          if (makesMedia && /^Make /.test(text)) {
+            const file = /video/.test(text.split("\n")[0]) && !/image from this video/.test(text) ? "clip.mp4" : "pic.png";
+            setTimeout(() => push({ event_name: "delta.presentation", payload: { kind: "image", data: { images: [{ path: `sandbox://workspace/out/${file}`, mime: file.endsWith("mp4") ? "video/mp4" : "image/png" }] } } }), mediaAfter);
+          }
+        }
+        return [200, { ok: true }];
+      },
+      "GET /media/raw/workspace/out/pic.png": () => [200, PNG],
+      "GET /media/raw/workspace/out/clip.mp4": () => [200, MP4],
+      "POST /session/start": () => [200, { session_id: "s-new" }],
+      "POST /session/rename": () => [200, { ok: true }],
+      "POST /session/archive": () => [200, { ok: true }],
+      "POST /session/delete": () => [200, { ok: true }],
+      "POST /api/feed/units/u1/reaction": () => [200, { ok: true }],
+      "POST /api/tasks/t1/pause": () => [200, { job_id: "t1", enabled: false, changed: true }],
+      "DELETE /api/tasks/t1": () => [200, { ok: true }],
+      "POST /api/chat/delete-turn": () => [200, { ok: true, deleted_message_ids: ["m1", "m2"] }],
+    },
+  });
+  return { fake, streams, events };
+}
+
+const ctx = (extra = {}) => {
+  const progress = [];
+  return { progress: (msg, n) => progress.push([msg, n]), longCalls: true, nodeId: async () => "node-1", seen: progress, ...extra };
+};
+const gwOf = (fake) => new Gateway({ cookie: "hatch_sess=good", fetch: fake.fetch, WebSocket: fake.WebSocket });
+
+test("isReply skips pushes, old events and unfinished replies", () => {
+  assert.equal(isReply({ seq: 9, event_name: "message.assistant", payload: { message_id: "a", display_text: "hi", status: "completed" } }, 5), true);
+  assert.equal(isReply({ seq: 9, event_name: "message.assistant", reply_to_message_id: "a", payload: { message_id: "a", display_text: "hi", status: "completed" } }, 5), false);
+  assert.equal(isReply({ seq: 4, event_name: "message.assistant", payload: { display_text: "hi", status: "completed" } }, 5), false);
+  assert.equal(isReply({ seq: 9, event_name: "message.assistant", payload: { display_text: "typing" } }, 5), false);
+});
+
+test("send_message sends to the chat and returns the real reply", async () => {
+  const { fake, streams } = chatFake();
+  const g = gwOf(fake);
+  const out = await HANDLERS.send_message(g, { text: "hello", session_id: "s2", reply_to_message_id: "m9" }, ctx());
+  assert.deepEqual(streams[0], { items: [{ type: "text", text: "hello" }], node_id: "node-1", capabilities: {}, session_id: "s2", in_reply_to: "m9" });
+  assert.equal(out.status, "done");
+  assert.equal(out.reply, "Done: hello");
+  assert.equal(out.after_seq, 5);
+  g.close();
+});
+
+test("make_image waits for the picture and returns it", async () => {
+  const { fake, streams } = chatFake();
+  const g = gwOf(fake);
+  const c = ctx();
+  const out = await HANDLERS.make_image(g, { prompt: "a cat in rain" }, c);
+  assert.equal(streams[0].items[0].text, "Make an image: a cat in rain");
+  assert.equal(out.$structured.status, "done");
+  const img = out.$content.find((x) => x.type === "image");
+  assert.equal(img.mimeType, "image/png");
+  assert.deepEqual(Uint8Array.from(Buffer.from(img.data, "base64")), PNG);
+  assert.ok(c.seen.length >= 1, "sent progress");
+  g.close();
+});
+
+test("make_video returns the video as an embedded resource", async () => {
+  const { fake } = chatFake();
+  const g = gwOf(fake);
+  const out = await HANDLERS.make_video(g, { prompt: "waves" }, ctx());
+  const res = out.$content.find((x) => x.type === "resource");
+  assert.equal(res.resource.mimeType, "video/mp4");
+  assert.equal(res.resource.uri, "sandbox://workspace/out/clip.mp4");
+  g.close();
+});
+
+test("edit_image, animate_image and image_from_video name the source file", async () => {
+  const { fake, streams } = chatFake();
+  const g = gwOf(fake);
+  await HANDLERS.edit_image(g, { image_path: "sandbox://workspace/out/pic.png", prompt: "make it night" }, ctx());
+  await HANDLERS.animate_image(g, { image_path: "https://vm.metaaivm.com/media/raw/workspace/out/pic.png" }, ctx());
+  await HANDLERS.image_from_video(g, { video_path: "sandbox://workspace/out/clip.mp4", prompt: "a poster" }, ctx());
+  assert.match(streams[0].items[0].text, /^Make a new image from this image, changed like this: make it night\n\nThe image to use is in your workspace: sandbox:\/\/workspace\/out\/pic\.png$/);
+  assert.match(streams[1].items[0].text, /^Make a short video from this image\.\n\n.*sandbox:\/\/workspace\/out\/pic\.png$/);
+  assert.match(streams[2].items[0].text, /^Make an image from this video: a poster\n\n.*sandbox:\/\/workspace\/out\/clip\.mp4$/);
+  await assert.rejects(HANDLERS.edit_image(g, { image_path: "../../etc/passwd", prompt: "x" }, ctx()));
+  g.close();
+});
+
+test("a slow job returns after_seq, and get_reply fetches it later", async () => {
+  const { fake } = chatFake({ replyAfter: 150, mediaAfter: 200 });
+  const g = gwOf(fake);
+  const out = await HANDLERS.make_image(g, { prompt: "slow", wait_seconds: 5 }, ctx({ longCalls: false }));
+  // the wait was cut short on purpose: see how get_reply picks it up
+  assert.ok(["working", "done"].includes(out.status ?? out.$structured.status));
+  await new Promise((r) => setTimeout(r, 300));
+  const later = await HANDLERS.get_reply(g, { after_seq: 5 }, ctx());
+  assert.equal(later.$structured.status, "done");
+  assert.equal(later.$structured.reply, "Done: Make an image: slow");
+  assert.ok(later.$content.some((x) => x.type === "image"));
+  g.close();
+});
+
+test("with no reply in time it says so and how to follow up", async () => {
+  const { fake } = chatFake({ noReply: true });
+  const g = gwOf(fake);
+  const out = await HANDLERS.write_text(g, { prompt: "a haiku", wait_seconds: 5 }, ctx({ longCalls: true }));
+  assert.equal(out.status, "working");
+  assert.match(out.note, /get_reply with after_seq 5/);
+  g.close();
+}, { timeout: 10_000 });
+
+test("chat, feed and task changes call the right routes", async () => {
+  const { fake } = chatFake();
+  const g = gwOf(fake);
+  assert.deepEqual(await HANDLERS.start_chat(g, { title: "Trip" }), { started: true, session_id: "s-new", title: "Trip" });
+  assert.deepEqual(await HANDLERS.organize_chat(g, { session_id: "s2", action: "archive" }), { done: "archive", session_id: "s2" });
+  await assert.rejects(HANDLERS.organize_chat(g, { session_id: "s2", action: "explode" }));
+  assert.deepEqual(await HANDLERS.delete_chat(g, { session_id: "s2" }), { deleted: true, session_id: "s2" });
+  assert.deepEqual(await HANDLERS.react_to_story(g, { unit_id: "u1", reaction: "love" }), { reacted: "love", unit_id: "u1" });
+  assert.deepEqual(await HANDLERS.pause_task(g, { task_id: "t1" }), { task_id: "t1", enabled: false, changed: true });
+  assert.deepEqual(await HANDLERS.delete_task(g, { task_id: "t1" }), { deleted: true, task_id: "t1" });
+  assert.deepEqual(await HANDLERS.delete_message(g, { message_id: "m1" }), { deleted: true, deleted_message_ids: ["m1", "m2"] });
+  const reqs = fake.log.requests.map((r) => `${r.verb} ${r.path} ${r.body}`);
+  assert.ok(reqs.includes('POST /session/start {"method":"/api/session/start","params":{"origin":"fresh","lifecycle":"persistent"}}'));
+  assert.ok(reqs.includes('POST /session/rename {"session_id":"s-new","title":"Trip"}'));
+  assert.ok(reqs.includes('POST /session/archive {"method":"/api/session/archive","session_id":"s2"}'));
+  assert.ok(reqs.includes('POST /api/tasks/t1/pause '), "pause sends no body");
+  assert.ok(reqs.includes("DELETE /api/tasks/t1 "));
+  g.close();
+});

@@ -14,7 +14,6 @@ test("the manifest lists exactly the tools the plugin serves", () => {
   const m = JSON.parse(readFileSync(new URL("../batiyao-plugin.json", import.meta.url), "utf8"));
   assert.deepEqual(m.tools, TOOL_DEFS);
   assert.deepEqual(Object.keys(HANDLERS).sort(), TOOL_DEFS.map((t) => t.name).sort());
-  for (const t of TOOL_DEFS) assert.equal(t.annotations.readOnlyHint, true);
   assert.deepEqual(Object.keys(m.host_purposes).sort(), [...m.allowed_hosts].sort());
 });
 

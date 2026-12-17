@@ -4,7 +4,7 @@ const READ = { readOnlyHint: true, destructiveHint: false };
 const limit = (max, dflt) => ({ type: "integer", minimum: 1, maximum: max, description: `How many to return, 1 to ${max} (default ${dflt})` });
 const chatId = { type: "string", description: "A side chat's session_id, from list_chats. Leave out for the main chat." };
 
-export const TOOL_DEFS = [
+const READ_DEFS = [
   {
     name: "muse_status",
     description: "Check that your Muse agent is reachable: its id, how many chats it has, unread messages and who it is. Changes nothing.",
@@ -125,4 +125,164 @@ export const TOOL_DEFS = [
       required: ["path"],
     },
   },
+  {
+    name: "get_reply",
+    description: "Get what Muse sent after a message you sent, with the files it made, for a reply that wasn't ready yet. Changes nothing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        after_seq: { type: "integer", description: "The after_seq from send_message or a make_ tool" },
+        session_id: chatId,
+        include_files: { type: "boolean", description: "Only if they want to see the pictures or videos themselves (default true)" },
+      },
+      required: ["after_seq"],
+    },
+  },
 ].map((t) => ({ ...t, annotations: READ }));
+
+// Tools that change something. destructiveHint marks the ones that delete.
+const WRITE = { readOnlyHint: false, destructiveHint: false };
+const DELETE = { readOnlyHint: false, destructiveHint: true };
+const prompt = (what) => ({ type: "string", description: what });
+const source = (kind) => ({ type: "string", description: `The ${kind}'s path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool` });
+const waitSec = { type: "integer", minimum: 5, maximum: 280, description: "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)" };
+
+const WRITE_DEFS = [
+  {
+    name: "send_message",
+    description: "Send a message to your Muse agent and wait for its reply. Muse may act on it, as when you chat in the app.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: prompt("What to say to Muse"),
+        session_id: chatId,
+        reply_to_message_id: { type: "string", description: "A message_id to quote, only if they reply to a particular message" },
+        wait_seconds: waitSec,
+      },
+      required: ["text"],
+    },
+    annotations: WRITE,
+  },
+  {
+    name: "write_text",
+    description: "Have Muse write text (a note, post, email, story or summary) from what you describe, and get the text back.",
+    inputSchema: { type: "object", properties: { prompt: prompt("What to write, e.g. \"a short birthday note for my sister\""), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+    annotations: WRITE,
+  },
+  {
+    name: "make_image",
+    description: "Have Muse make a picture from a description, and get the picture back.",
+    inputSchema: { type: "object", properties: { prompt: prompt("What the picture shows"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+    annotations: WRITE,
+  },
+  {
+    name: "make_video",
+    description: "Have Muse make a short video from a description, and get the video back (or an after_seq to fetch it later).",
+    inputSchema: { type: "object", properties: { prompt: prompt("What happens in the video"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+    annotations: WRITE,
+  },
+  {
+    name: "edit_image",
+    description: "Have Muse make a new picture from a picture already in Muse, changed as you describe. The original stays.",
+    inputSchema: { type: "object", properties: { image_path: source("picture"), prompt: prompt("How to change it"), session_id: chatId, wait_seconds: waitSec }, required: ["image_path", "prompt"] },
+    annotations: WRITE,
+  },
+  {
+    name: "animate_image",
+    description: "Have Muse make a short video from a picture already in Muse, moving as you describe.",
+    inputSchema: { type: "object", properties: { image_path: source("picture"), prompt: prompt("What should move or happen"), session_id: chatId, wait_seconds: waitSec }, required: ["image_path"] },
+    annotations: WRITE,
+  },
+  {
+    name: "image_from_video",
+    description: "Have Muse make a picture from a video already in Muse: a still, a thumbnail or a poster, as you describe.",
+    inputSchema: { type: "object", properties: { video_path: source("video"), prompt: prompt("What picture to make from it, e.g. \"a poster from the best moment\""), session_id: chatId, wait_seconds: waitSec }, required: ["video_path"] },
+    annotations: WRITE,
+  },
+  {
+    name: "start_chat",
+    description: "Start a new Muse side chat, optionally with a title, and get its session_id.",
+    inputSchema: { type: "object", properties: { title: { type: "string", description: "A title for the chat, only if they gave one" } } },
+    annotations: WRITE,
+  },
+  {
+    name: "rename_chat",
+    description: "Rename a Muse side chat.",
+    inputSchema: { type: "object", properties: { session_id: { type: "string", description: "The chat's session_id, from list_chats" }, title: { type: "string", description: "The new title" } }, required: ["session_id", "title"] },
+    annotations: WRITE,
+  },
+  {
+    name: "organize_chat",
+    description: "Pin, unpin, archive or unarchive a Muse side chat. Deletes nothing.",
+    inputSchema: {
+      type: "object",
+      properties: { session_id: { type: "string", description: "The chat's session_id, from list_chats" }, action: { type: "string", enum: ["pin", "unpin", "archive", "unarchive"], description: "What to do" } },
+      required: ["session_id", "action"],
+    },
+    annotations: WRITE,
+  },
+  {
+    name: "mark_chat_read",
+    description: "Mark a Muse chat as read.",
+    inputSchema: { type: "object", properties: { session_id: { type: "string", description: "The chat's session_id, from list_chats" } }, required: ["session_id"] },
+    annotations: WRITE,
+  },
+  {
+    name: "react_to_story",
+    description: "Like, love or dislike a story in your Muse feed, which shapes what Muse shows you next.",
+    inputSchema: {
+      type: "object",
+      properties: { unit_id: { type: "string", description: "The story's unit_id, from list_feed" }, reaction: { type: "string", enum: ["like", "love", "dislike"], description: "The reaction" } },
+      required: ["unit_id", "reaction"],
+    },
+    annotations: WRITE,
+  },
+  {
+    name: "act_on_idea",
+    description: "Have your Muse agent act on one of its idea cards now. Muse starts work in your main chat.",
+    inputSchema: { type: "object", properties: { idea_id: { type: "string", description: "The idea's idea_id, from list_ideas" } }, required: ["idea_id"] },
+    annotations: WRITE,
+  },
+  {
+    name: "run_task",
+    description: "Run one of your Muse scheduled tasks now, outside its schedule.",
+    inputSchema: { type: "object", properties: { task_id: { type: "string", description: "The task's task_id, from list_tasks" } }, required: ["task_id"] },
+    annotations: WRITE,
+  },
+  {
+    name: "pause_task",
+    description: "Pause a recurring Muse scheduled task, so it stops running until resumed.",
+    inputSchema: { type: "object", properties: { task_id: { type: "string", description: "The task's task_id, from list_tasks" } }, required: ["task_id"] },
+    annotations: WRITE,
+  },
+  {
+    name: "resume_task",
+    description: "Resume a paused Muse scheduled task.",
+    inputSchema: { type: "object", properties: { task_id: { type: "string", description: "The task's task_id, from list_tasks" } }, required: ["task_id"] },
+    annotations: WRITE,
+  },
+  {
+    name: "delete_task",
+    description: "Delete a Muse scheduled task for good.",
+    inputSchema: { type: "object", properties: { task_id: { type: "string", description: "The task's task_id, from list_tasks" } }, required: ["task_id"] },
+    annotations: DELETE,
+  },
+  {
+    name: "delete_chat",
+    description: "Delete a Muse side chat and its messages for good.",
+    inputSchema: { type: "object", properties: { session_id: { type: "string", description: "The chat's session_id, from list_chats" } }, required: ["session_id"] },
+    annotations: DELETE,
+  },
+  {
+    name: "delete_message",
+    description: "Delete one of your messages to Muse and Muse's reply to it, for good.",
+    inputSchema: {
+      type: "object",
+      properties: { message_id: { type: "string", description: "The message's message_id, from read_chat_history" }, session_id: chatId },
+      required: ["message_id"],
+    },
+    annotations: DELETE,
+  },
+];
+
+export const TOOL_DEFS = [...READ_DEFS, ...WRITE_DEFS];

@@ -13,16 +13,21 @@ setting. Batiyao keeps it in the phone's secure storage. It is sent only to
   and gets short-lived tokens for the connection below. muse.ai may send back
   a refreshed cookie, which the plugin uses in memory.
 - `wss://hatch.metaaivm.com`: muse.ai's gateway to your own agent. Through
-  an encrypted connection it reads what you ask for: chats, messages, feed,
-  goals, ideas, tasks, mail, activity, connectors, Spaces and files. What you
-  ask, such as search words, is sent there only to answer that request.
+  an encrypted connection it reads and does what you ask: it sends your
+  messages and requests (for text, pictures and videos) to Muse, reads chats,
+  feed, goals, ideas, tasks, mail, activity, connectors, Spaces and files, and
+  makes the changes you ask for (such as pausing a task or deleting a chat).
+  What you ask is sent there only to do that request.
 
 It connects nowhere else.
 
-**What it keeps.** Nothing on the phone: no storage, no logs of your
-messages. While it's switched on it holds your sign-in tokens and the open
+**What it keeps.** On the phone, in Batiyao's storage for this plugin, one
+random device id that Muse's chat expects with each message (as muse-cli
+keeps one). No messages, files or logs of them. While it's switched on it holds your sign-in tokens and the open
 connection in memory; both go when it's switched off or Batiyao closes.
-Answers go to Batiyao AI on your phone, which shows them to you.
+Answers, pictures and videos go to Batiyao AI on your phone, which shows
+them to you. Everything you ask Muse to make is also kept in your muse.ai
+account, as when you use the Muse app.
 
 **muse.ai.** muse.ai's own privacy policy and terms apply to your account and
 to these requests. This plugin is unofficial and not made by muse.ai.

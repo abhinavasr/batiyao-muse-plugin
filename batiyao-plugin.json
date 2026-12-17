@@ -2,8 +2,8 @@
   "batiyao_plugin": "1.1",
   "name": "muse-agent",
   "display_name": "Muse agent (unofficial)",
-  "version": "0.1.0",
-  "description": "Reads your muse.ai agent: chats, messages, feed, goals, ideas, scheduled tasks, Muse Mail, activity, connectors, Spaces and files it made. Unofficial; signs in with your muse.ai session cookie. Read-only.",
+  "version": "0.2.0",
+  "description": "Your muse.ai agent in Batiyao: chat with Muse, have it write text and make images and videos (also from its own pictures and videos), and read or manage your chats, feed, goals, ideas, tasks and Muse Mail. Unofficial; signs in with your muse.ai cookie.",
   "author": {
     "name": "abhinavasr",
     "url": "https://github.com/abhinavasr"
@@ -325,6 +325,528 @@
         "readOnlyHint": true,
         "destructiveHint": false
       }
+    },
+    {
+      "name": "get_reply",
+      "description": "Get what Muse sent after a message you sent, with the files it made, for a reply that wasn't ready yet. Changes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "after_seq": {
+            "type": "integer",
+            "description": "The after_seq from send_message or a make_ tool"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "A side chat's session_id, from list_chats. Leave out for the main chat."
+          },
+          "include_files": {
+            "type": "boolean",
+            "description": "Only if they want to see the pictures or videos themselves (default true)"
+          }
+        },
+        "required": [
+          "after_seq"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "send_message",
+      "description": "Send a message to your Muse agent and wait for its reply. Muse may act on it, as when you chat in the app.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "What to say to Muse"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "A side chat's session_id, from list_chats. Leave out for the main chat."
+          },
+          "reply_to_message_id": {
+            "type": "string",
+            "description": "A message_id to quote, only if they reply to a particular message"
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 280,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "write_text",
+      "description": "Have Muse write text (a note, post, email, story or summary) from what you describe, and get the text back.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "What to write, e.g. \"a short birthday note for my sister\""
+          },
+          "session_id": {
+            "type": "string",
+            "description": "A side chat's session_id, from list_chats. Leave out for the main chat."
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 280,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "make_image",
+      "description": "Have Muse make a picture from a description, and get the picture back.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "What the picture shows"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "A side chat's session_id, from list_chats. Leave out for the main chat."
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 280,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "make_video",
+      "description": "Have Muse make a short video from a description, and get the video back (or an after_seq to fetch it later).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "What happens in the video"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "A side chat's session_id, from list_chats. Leave out for the main chat."
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 280,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "edit_image",
+      "description": "Have Muse make a new picture from a picture already in Muse, changed as you describe. The original stays.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_path": {
+            "type": "string",
+            "description": "The picture's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "How to change it"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "A side chat's session_id, from list_chats. Leave out for the main chat."
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 280,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+          }
+        },
+        "required": [
+          "image_path",
+          "prompt"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "animate_image",
+      "description": "Have Muse make a short video from a picture already in Muse, moving as you describe.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_path": {
+            "type": "string",
+            "description": "The picture's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "What should move or happen"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "A side chat's session_id, from list_chats. Leave out for the main chat."
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 280,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+          }
+        },
+        "required": [
+          "image_path"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "image_from_video",
+      "description": "Have Muse make a picture from a video already in Muse: a still, a thumbnail or a poster, as you describe.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_path": {
+            "type": "string",
+            "description": "The video's path in Muse, a sandbox://workspace/... address from read_chat_history, get_reply or a make_ tool"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "What picture to make from it, e.g. \"a poster from the best moment\""
+          },
+          "session_id": {
+            "type": "string",
+            "description": "A side chat's session_id, from list_chats. Leave out for the main chat."
+          },
+          "wait_seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 280,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+          }
+        },
+        "required": [
+          "video_path"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "start_chat",
+      "description": "Start a new Muse side chat, optionally with a title, and get its session_id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "A title for the chat, only if they gave one"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "rename_chat",
+      "description": "Rename a Muse side chat.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The chat's session_id, from list_chats"
+          },
+          "title": {
+            "type": "string",
+            "description": "The new title"
+          }
+        },
+        "required": [
+          "session_id",
+          "title"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "organize_chat",
+      "description": "Pin, unpin, archive or unarchive a Muse side chat. Deletes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The chat's session_id, from list_chats"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "pin",
+              "unpin",
+              "archive",
+              "unarchive"
+            ],
+            "description": "What to do"
+          }
+        },
+        "required": [
+          "session_id",
+          "action"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "mark_chat_read",
+      "description": "Mark a Muse chat as read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The chat's session_id, from list_chats"
+          }
+        },
+        "required": [
+          "session_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "react_to_story",
+      "description": "Like, love or dislike a story in your Muse feed, which shapes what Muse shows you next.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "description": "The story's unit_id, from list_feed"
+          },
+          "reaction": {
+            "type": "string",
+            "enum": [
+              "like",
+              "love",
+              "dislike"
+            ],
+            "description": "The reaction"
+          }
+        },
+        "required": [
+          "unit_id",
+          "reaction"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "act_on_idea",
+      "description": "Have your Muse agent act on one of its idea cards now. Muse starts work in your main chat.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idea_id": {
+            "type": "string",
+            "description": "The idea's idea_id, from list_ideas"
+          }
+        },
+        "required": [
+          "idea_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "run_task",
+      "description": "Run one of your Muse scheduled tasks now, outside its schedule.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "The task's task_id, from list_tasks"
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "pause_task",
+      "description": "Pause a recurring Muse scheduled task, so it stops running until resumed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "The task's task_id, from list_tasks"
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "resume_task",
+      "description": "Resume a paused Muse scheduled task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "The task's task_id, from list_tasks"
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "delete_task",
+      "description": "Delete a Muse scheduled task for good.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "The task's task_id, from list_tasks"
+          }
+        },
+        "required": [
+          "task_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true
+      }
+    },
+    {
+      "name": "delete_chat",
+      "description": "Delete a Muse side chat and its messages for good.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The chat's session_id, from list_chats"
+          }
+        },
+        "required": [
+          "session_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true
+      }
+    },
+    {
+      "name": "delete_message",
+      "description": "Delete one of your messages to Muse and Muse's reply to it, for good.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "The message's message_id, from read_chat_history"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "A side chat's session_id, from list_chats. Leave out for the main chat."
+          }
+        },
+        "required": [
+          "message_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true
+      }
     }
   ],
   "user_config": {
@@ -344,7 +866,8 @@
   ],
   "host_purposes": {
     "https://muse.ai": "Signs you in to muse.ai with your session cookie.",
-    "wss://hatch.metaaivm.com": "Reads your Muse agent's chats, feed, goals, tasks and mail over one live connection."
+    "wss://hatch.metaaivm.com": "Talks to your Muse agent over one live connection: chats, pictures, videos, feed, tasks, mail."
   },
+  "storage": true,
   "capabilities": []
 }

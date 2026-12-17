@@ -7,12 +7,13 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { fakeMuse } from "./fake-muse.js";
 
-function load(config, fake) {
+function load(config, fake, plugin = {}) {
   let handler = null;
   const sandbox = {
-    batiyao: { plugin: { serve: (h) => { handler = h; }, config: Object.freeze(config) } },
+    batiyao: { plugin: { serve: (h) => { handler = h; }, config: Object.freeze(config), ...plugin } },
     fetch: fake.fetch, WebSocket: fake.WebSocket,
-    TextEncoder, TextDecoder, URL, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask,
+    // exactly the globals spec 1.1 lists, nothing more
+    TextEncoder, TextDecoder, URL, setTimeout, clearTimeout, setInterval, clearInterval, AbortController, WebAssembly,
     crypto: { getRandomValues: (a) => crypto.getRandomValues(a) },
     console: { log: () => {} },
   };
@@ -28,7 +29,7 @@ test("the bundle serves MCP and answers a tool from the fake gateway", async () 
   const init = await send("initialize", { protocolVersion: "2025-11-25", capabilities: {} });
   assert.equal(init.result.protocolVersion, "2025-11-25");
   const list = await send("tools/list", {});
-  assert.equal(list.result.tools.length, 17);
+  assert.equal(list.result.tools.length, 37);
   const call = await send("tools/call", { name: "list_feed", arguments: { limit: 5 } });
   assert.deepEqual(JSON.parse(JSON.stringify(call.result.structuredContent)), { stories: [{ unit_id: "u1", title: "Rain today", date: "2026-12-17", edition: "morning" }] });
   assert.equal(fake.log.requests[0].path, "/api/feed?limit=5");
@@ -39,4 +40,28 @@ test("the bundle answers a refused login with isError", async () => {
   const call = await send("tools/call", { name: "list_goals", arguments: {} });
   assert.equal(call.result.isError, true);
   assert.match(call.result.content[0].text, /session cookie/);
+});
+
+test("the bundle sends with a saved device id and reports progress", async () => {
+  const events = [];
+  const streams = [];
+  const fake = fakeMuse({ routes: {
+    "GET /chat/history": () => [200, { chat_events: [...events].reverse() }],
+    "POST /chat/stream": ({ body }) => {
+      streams.push(JSON.parse(body));
+      events.push({ seq: 1, event_name: "message.user", payload: { message_id: "u1", display_text: "hi" } });
+      events.push({ seq: 2, event_name: "message.assistant", payload: { message_id: "a1", display_text: "Hello!", status: "completed" } });
+      return [200, {}];
+    },
+  } });
+  const store = new Map([["node_id", "saved-node"]]);
+  const notes = [];
+  const send = load({ session: "hatch_sess=good" }, fake, {
+    storage: { get: async (k) => store.get(k) ?? null, set: async (k, v) => { store.set(k, v); }, delete: async (k) => { store.delete(k); }, keys: async () => [...store.keys()] },
+    notify: (n) => notes.push(JSON.parse(JSON.stringify(n))),
+  });
+  const call = await send("tools/call", { name: "send_message", arguments: { text: "hi" }, _meta: { progressToken: "p1" } });
+  assert.equal(call.result.structuredContent.reply, "Hello!");
+  assert.equal(streams[0].node_id, "saved-node");
+  assert.deepEqual(notes[0], { jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: "p1", progress: 0, message: "Sent to Muse" } });
 });

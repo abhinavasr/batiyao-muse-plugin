@@ -5,7 +5,7 @@ import { Gateway, AuthError, GatewayError, TimeoutError } from "./gateway.js";
 import { TOOL_DEFS } from "./tool-defs.js";
 import { HANDLERS, UserError } from "./tools.js";
 
-const SERVER_INFO = { name: "muse-agent", version: "0.1.0" };
+const SERVER_INFO = { name: "muse-agent", version: "0.2.0" };
 const log = (msg) => console.log(msg);
 
 let gateway = null;
@@ -19,15 +19,45 @@ function gatewayFor(config) {
   return gateway;
 }
 
+// A device id for chat.stream's node_id, kept across restarts like muse-cli's
+// config.json. Falls back to one for this session if storage is unavailable.
+let nodeIdPromise = null;
+function nodeId() {
+  nodeIdPromise ??= (async () => {
+    const fresh = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+    try {
+      const store = batiyao.plugin.storage;
+      const saved = await store.get("node_id");
+      if (saved) return saved;
+      await store.set("node_id", fresh);
+    } catch { /* no storage: use this session's id */ }
+    return fresh;
+  })();
+  return nodeIdPromise;
+}
+
+// notifications/progress for this call's token; each one gives the call
+// more time (spec 1.1), and the app shows the message.
+function progressFor(token) {
+  if (token === undefined || typeof batiyao.plugin.notify !== "function") return null;
+  return (message, progress) => {
+    try {
+      batiyao.plugin.notify({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress, message } });
+    } catch { /* the app may not take notifications */ }
+  };
+}
+
 const textResult = (text, isError = false) => ({ content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) });
 
-async function callTool(name, args) {
+async function callTool(name, args, meta) {
   const handler = HANDLERS[name];
   if (!handler) return null;
   try {
     const gw = gatewayFor(batiyao.plugin.config);
-    const out = await handler(gw, args && typeof args === "object" ? args : {});
-    if (out?.$content) return { content: out.$content };
+    const progress = progressFor(meta?.progressToken);
+    const ctx = { progress, longCalls: Boolean(progress), nodeId };
+    const out = await handler(gw, args && typeof args === "object" ? args : {}, ctx);
+    if (out?.$content) return { content: out.$content, ...(out.$structured ? { structuredContent: out.$structured } : {}) };
     return { content: [{ type: "text", text: JSON.stringify(out, null, 1) }], structuredContent: out };
   } catch (e) {
     if (e instanceof AuthError) gateway = null; // sign in from scratch next time
@@ -52,7 +82,7 @@ async function handle(message) {
     case "tools/list":
       return ok({ tools: TOOL_DEFS });
     case "tools/call": {
-      const result = await callTool(params?.name, params?.arguments);
+      const result = await callTool(params?.name, params?.arguments, params?._meta);
       return result ? ok(result) : fail(-32602, `Unknown tool: ${params?.name}`);
     }
     default:

@@ -1,60 +1,18 @@
 // What each tool does: the gateway calls muse-cli makes for the same
 // command, shaped into short rows a small model can read.
 import { GatewayError } from "./gateway.js";
+import { UserError, obj, plain, clamp, when, drop, eventFiles, messageRow, sniffMime, toBase64 } from "./format.js";
+import { sendText, since, waitFor, filesAsContent, withSource } from "./chat.js";
 
 const MAX_FILE_BYTES = 11 * 1024 * 1024; // base64 of this fits in a 16 MB answer
 
-const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-const plain = (s) => (typeof s === "string" ? s.replace(/[⁨⁩]/g, "").trim() : s);
-const clamp = (v, max, dflt) => Math.max(1, Math.min(max, Number.isInteger(v) ? v : dflt));
-const when = (ts) => {
-  if (typeof ts !== "number" || ts <= 0) return null;
-  return new Date(ts > 1e11 ? ts : ts * 1000).toISOString().replace(/\.\d+Z$/, "Z");
-};
 const need = (args, key, what) => {
   const v = typeof args?.[key] === "string" ? args[key].trim() : "";
   if (!v) throw new UserError(`Say which ${what}: give its ${key}.`);
   return v;
 };
-const drop = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ""));
 
-export class UserError extends Error {}
-
-// Files referenced by one chat event (muse-cli's event_resources).
-const SANDBOX_RE = /sandbox:\/\/[^\s)\]"'>]+/g;
-function eventFiles(ev) {
-  const p = obj(ev.payload);
-  const found = new Map();
-  const add = (item, kind) => {
-    if (typeof item === "string") item = { path: item };
-    if (!item || typeof item !== "object" || item.missing) return;
-    const path = item.path || obj(item.variants).original;
-    if (!path || !(path.startsWith("sandbox://") || path.includes("/media/raw/"))) return;
-    if (!found.has(path)) found.set(path, drop({ path, kind, mime: item.mime, bytes: item.byte_len, label: item.label }));
-  };
-  const data = obj(p.data);
-  for (const [key, val] of Object.entries(data)) {
-    if (Array.isArray(val)) val.forEach((i) => add(i, key.replace(/s$/, "")));
-    else if (val && typeof val === "object" && val.path) add(val, key);
-  }
-  for (const src of [ev.resources, p.resources]) for (const i of Array.isArray(src) ? src : []) add(i, "resource");
-  for (const t of [p.fallback_text, data.fallback_text, p.display_text, p.content]) {
-    if (typeof t === "string") for (const m of t.match(SANDBOX_RE) ?? []) add(m, "link");
-  }
-  return [...found.values()];
-}
-
-function messageRow(e) {
-  const p = obj(e.payload);
-  return drop({
-    seq: e.seq,
-    role: p.role || e.event_name,
-    message_id: p.message_id || e.message_id,
-    at: when(e.occurred_at_ms),
-    text: plain(p.display_text || p.content || ""),
-    files: eventFiles(e).length ? eventFiles(e) : undefined,
-  });
-}
+export { UserError };
 
 export const HANDLERS = {
   async muse_status(gw) {
@@ -245,27 +203,154 @@ export const HANDLERS = {
   },
 };
 
-const EXT = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
-  mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm", mp3: "audio/mpeg", wav: "audio/wav",
-  m4a: "audio/mp4", ogg: "audio/ogg", pdf: "application/pdf", txt: "text/plain", md: "text/markdown",
-  html: "text/html", json: "application/json", csv: "text/csv", zip: "application/zip",
-};
-function sniffMime(b, name) {
-  const starts = (...sig) => sig.every((v, i) => b[i] === v);
-  if (starts(0x89, 0x50, 0x4e, 0x47)) return "image/png";
-  if (starts(0xff, 0xd8, 0xff)) return "image/jpeg";
-  if (starts(0x47, 0x49, 0x46, 0x38)) return "image/gif";
-  if (starts(0x52, 0x49, 0x46, 0x46) && b[8] === 0x57 && b[9] === 0x45) return "image/webp";
-  return EXT[name.split(".").pop().toLowerCase()] ?? "application/octet-stream";
+
+// -- tools that change something ------------------------------------------
+
+const TEXT_WAIT_S = 120, MEDIA_WAIT_S = 280, SHORT_WAIT_S = 50;
+
+// Without a progress token a call has 60 s; with one, progress keeps it
+// alive up to 300 s, so the longer waits are only used then.
+function waitMs(args, ctx, dflt) {
+  const asked = Number.isInteger(args.wait_seconds) ? Math.max(5, Math.min(280, args.wait_seconds)) : dflt;
+  return 1000 * (ctx.longCalls ? asked : Math.min(asked, SHORT_WAIT_S));
 }
 
-const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-function toBase64(b) {
-  let out = "";
-  for (let i = 0; i < b.length; i += 3) {
-    const n = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
-    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + (i + 1 < b.length ? B64[(n >> 6) & 63] : "=") + (i + 2 < b.length ? B64[n & 63] : "=");
-  }
-  return out;
+async function converse(gw, args, ctx, { text, wantFiles, dflt }) {
+  const sessionId = args.session_id || undefined;
+  const baseline = await sendText(gw, { text, sessionId, replyTo: args.reply_to_message_id, nodeId: await ctx.nodeId() });
+  ctx.progress?.("Sent to Muse", 0);
+  const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt), wantFiles, progress: ctx.progress });
+  const summary = drop({
+    status: got.finished ? "done" : "working",
+    after_seq: baseline,
+    session_id: sessionId,
+    reply: got.reply?.text,
+    message_id: got.reply?.message_id,
+    files: got.files.length ? got.files : undefined,
+    note: got.finished ? undefined
+      : `Muse is still working on it. Call get_reply with after_seq ${baseline}${sessionId ? ` and session_id ${sessionId}` : ""} in a minute.`,
+  });
+  if (!wantFiles || !got.files.length) return summary;
+  const { content, skipped } = await filesAsContent(gw, got.files);
+  if (skipped.length) summary.not_attached = skipped;
+  return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...content], $structured: summary };
 }
+
+const ACTIONS = { pin: "pin", unpin: "unpin", archive: "archive", unarchive: "unarchive" };
+
+Object.assign(HANDLERS, {
+  async get_reply(gw, args) {
+    if (!Number.isInteger(args.after_seq)) throw new UserError("Give the after_seq from send_message or a make_ tool.");
+    const got = await since(gw, args.session_id || undefined, args.after_seq, 30);
+    const summary = drop({
+      status: got.reply || got.files.length ? "done" : "working",
+      reply: got.reply?.text, message_id: got.reply?.message_id,
+      files: got.files.length ? got.files : undefined, newest_seq: got.lastSeq,
+      note: got.reply || got.files.length ? undefined : "Nothing from Muse yet. Try again in a minute.",
+    });
+    if (args.include_files === false || !got.files.length) return summary;
+    const { content, skipped } = await filesAsContent(gw, got.files);
+    if (skipped.length) summary.not_attached = skipped;
+    return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...content], $structured: summary };
+  },
+
+  send_message: async (gw, args, ctx) => converse(gw, args, ctx, { text: need(args, "text", "message"), wantFiles: false, dflt: TEXT_WAIT_S }),
+  write_text: async (gw, args, ctx) => converse(gw, args, ctx, { text: need(args, "prompt", "text to write"), wantFiles: false, dflt: TEXT_WAIT_S }),
+  make_image: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make an image: ${need(args, "prompt", "picture")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
+  make_video: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make a video: ${need(args, "prompt", "video")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
+  edit_image: async (gw, args, ctx) => converse(gw, args, ctx, {
+    text: withSource(`Make a new image from this image, changed like this: ${need(args, "prompt", "change")}`, need(args, "image_path", "picture"), "image"),
+    wantFiles: true, dflt: MEDIA_WAIT_S,
+  }),
+  animate_image: async (gw, args, ctx) => converse(gw, args, ctx, {
+    text: withSource(`Make a short video from this image${args.prompt ? `: ${args.prompt}` : "."}`, need(args, "image_path", "picture"), "image"),
+    wantFiles: true, dflt: MEDIA_WAIT_S,
+  }),
+  image_from_video: async (gw, args, ctx) => converse(gw, args, ctx, {
+    text: withSource(`Make an image from this video${args.prompt ? `: ${args.prompt}` : ", using its best moment."}`, need(args, "video_path", "video"), "video"),
+    wantFiles: true, dflt: MEDIA_WAIT_S,
+  }),
+
+  async start_chat(gw, args) {
+    const res = await gw.callJson("session.start", { body: { method: "/api/session/start", params: { origin: "fresh", lifecycle: "persistent" } } });
+    const sessionId = res.session_id || res.id;
+    const out = { started: true, session_id: sessionId };
+    const title = typeof args.title === "string" ? args.title.trim() : "";
+    if (title && sessionId) {
+      // The server ignores a title on start, so name the chat afterwards.
+      try { await gw.callJson("session.rename", { body: { session_id: sessionId, title } }); out.title = title; }
+      catch (e) { out.title_error = e.message; }
+    }
+    return out;
+  },
+
+  async rename_chat(gw, args) {
+    const session_id = need(args, "session_id", "chat"), title = need(args, "title", "title");
+    await gw.callJson("session.rename", { body: { session_id, title } });
+    return { renamed: true, session_id, title };
+  },
+
+  async organize_chat(gw, args) {
+    const session_id = need(args, "session_id", "chat");
+    const kind = ACTIONS[args.action];
+    if (!kind) throw new UserError("Say what to do: pin, unpin, archive or unarchive.");
+    await gw.callJson(`session.${kind}`, { body: { method: `/api/session/${kind}`, session_id } });
+    return { done: kind, session_id };
+  },
+
+  async delete_chat(gw, args) {
+    const session_id = need(args, "session_id", "chat");
+    await gw.callJson("session.delete", { body: { method: "/api/session/delete", session_id } });
+    return { deleted: true, session_id };
+  },
+
+  async mark_chat_read(gw, args) {
+    const thread_id = need(args, "session_id", "chat");
+    await gw.callJson("chat.mark_seen", { pathParams: { thread_id } });
+    return { marked_read: true, session_id: thread_id };
+  },
+
+  async react_to_story(gw, args) {
+    const unit_id = need(args, "unit_id", "story");
+    if (!["like", "love", "dislike"].includes(args.reaction)) throw new UserError("Say like, love or dislike.");
+    await gw.callJson("feed.unit.reaction", { pathParams: { unit_id }, body: { reaction: args.reaction } });
+    return { reacted: args.reaction, unit_id };
+  },
+
+  async act_on_idea(gw, args) {
+    const ideaCardId = need(args, "idea_id", "idea");
+    const res = await gw.callJson("api.idea-cards.execute", { pathParams: { ideaCardId }, body: { ideaCardId, mode: "full" } });
+    return { started: true, idea_id: ideaCardId, note: "Muse is working on it in your main chat; read_chat_history shows its progress.", result: res };
+  },
+
+  async run_task(gw, args) {
+    const job_id = need(args, "task_id", "task");
+    const res = await gw.callJson("tasks.run", { pathParams: { job_id }, body: { job_id } });
+    return { started: true, task_id: job_id, result: res };
+  },
+
+  async pause_task(gw, args) {
+    const job_id = need(args, "task_id", "task");
+    const res = await gw.callJson("tasks.pause", { pathParams: { job_id } });
+    return { task_id: job_id, enabled: res.enabled, changed: res.changed };
+  },
+
+  async resume_task(gw, args) {
+    const job_id = need(args, "task_id", "task");
+    const res = await gw.callJson("tasks.resume", { pathParams: { job_id } });
+    return { task_id: job_id, enabled: res.enabled, changed: res.changed };
+  },
+
+  async delete_task(gw, args) {
+    const job_id = need(args, "task_id", "task");
+    await gw.callJson("tasks.delete", { pathParams: { job_id } });
+    return { deleted: true, task_id: job_id };
+  },
+
+  async delete_message(gw, args) {
+    const body = { message_id: need(args, "message_id", "message") };
+    if (args.session_id) body.session_id = args.session_id;
+    const res = await gw.callJson("chat.delete_turn", { body });
+    return { deleted: true, deleted_message_ids: res.deleted_message_ids ?? [body.message_id] };
+  },
+});

@@ -67,12 +67,15 @@ function buildPath(route, pathParams = {}, query = null) {
   const missing = path.match(/\{([^{}]+)\}/g);
   if (missing) throw new Error(`missing path parameter(s) for ${route.method}: ${missing.join(", ")}`);
   if (query) {
-    const qs = new URLSearchParams();
+    // Form encoding like urllib's urlencode (space as +); lists repeat the key.
+    // Written out because the sandbox has URL but not URLSearchParams.
+    const form = (t) => encodeURIComponent(t).replace(/%20/g, "+");
+    const pairs = [];
     for (const [k, v] of Object.entries(query)) {
       if (v === undefined || v === null) continue;
-      for (const item of Array.isArray(v) ? v : [v]) qs.append(k, String(item));
+      for (const item of Array.isArray(v) ? v : [v]) pairs.push(`${form(k)}=${form(String(item))}`);
     }
-    const s = qs.toString();
+    const s = pairs.join("&");
     if (s) path += (path.includes("?") ? "&" : "?") + s;
   }
   return path;
@@ -233,7 +236,9 @@ export class Gateway {
   }
 
   // -- requests ------------------------------------------------------------
-  async request(method, { pathParams, body, query, timeoutMs } = {}) {
+  // untilHeaders: answer as soon as the response starts (a 2xx status), for
+  // streams such as chat.stream whose body only echoes what was sent.
+  async request(method, { pathParams, body, query, timeoutMs, untilHeaders = false } = {}) {
     const route = typeof method === "string" ? ROUTES[method] : method;
     if (!route) throw new Error(`unknown gateway method ${method}`);
     if (route.http === "GET" && body && typeof body === "object") { query = { ...body, ...(query ?? {}) }; body = undefined; }
@@ -245,7 +250,7 @@ export class Gateway {
     const req = { verb: route.http, path: buildPath(route, pathParams, query), headers, body: raw };
     const service = SERVICE_IDS[route.service ?? "daemon"] ?? 0;
     const conn = await this.connection();
-    return conn.exchange(service, req, timeout, route.method);
+    return conn.exchange(service, req, timeout, route.method, untilHeaders);
   }
 
   async callJson(method, opts) {
@@ -341,26 +346,36 @@ class Tunnel {
     this.streams.clear();
   }
 
-  exchange(service, req, timeoutMs, name) {
+  exchange(service, req, timeoutMs, name, untilHeaders = false) {
     return new Promise((resolve, reject) => {
       if (!this.open) { reject(new GatewayError(-1, "The connection to your Muse agent closed. Try again.")); return; }
       const sid = this.nextStream++;
       let status = null;
+      let settled = false;
       const body = [];
       const finish = (err) => {
         clearTimeout(timer);
         this.streams.delete(sid);
+        if (settled) return;
+        settled = true;
         if (err) { reject(err); return; }
         const data = concatBytes(body);
         if (status < 200 || status >= 300) reject(new GatewayError(status, describeError(status, data, name)));
         else resolve(data);
       };
-      const timer = setTimeout(() => finish(new TimeoutError(`Muse didn't finish answering ${name} in ${Math.round(timeoutMs / 1000)} seconds.`)), timeoutMs);
+      let timer = setTimeout(() => finish(new TimeoutError(`Muse didn't finish answering ${name} in ${Math.round(timeoutMs / 1000)} seconds.`)), timeoutMs);
       this.streams.set(sid, (f) => {
         if (f.kind === "response") {
           status = f.status;
           if (f.body.length) body.push(f.body);
           if (f.endBody) finish();
+          else if (untilHeaders && status >= 200 && status < 300 && !settled) {
+            // Answer now; keep the stream registered so the rest drains quietly.
+            settled = true;
+            clearTimeout(timer);
+            resolve(concatBytes(body));
+            timer = setTimeout(() => this.streams.delete(sid), 600_000);
+          }
         } else if (f.kind === "body_chunk" && status !== null) {
           if (f.data.length) body.push(f.data);
           if (f.endBody) finish();
