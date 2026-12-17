@@ -75,7 +75,7 @@ for (const si of m.sign_in ?? []) {
 }
 // Fills in {{sign_in:<id>}} for a request to `origin`, or refuses.
 function fillSignIns(origin, text) {
-  return text.replace(/\{\{sign_in:([a-z0-9-]+)\}\}/g, (_, id) => {
+  return text.replace(/(?:\{\{|%7B%7B)sign_in:([a-z0-9-]+)(?:\}\}|%7D%7D)/gi, (_, id) => {
     const si = signIns.get(id);
     if (!si) throw new TypeError(`no sign-in "${id}" in the manifest`);
     if (!si.sent_to.includes(origin)) throw new TypeError(`sign-in "${id}" may not be sent to ${origin}`);
@@ -83,12 +83,20 @@ function fillSignIns(origin, text) {
     return si.token;
   });
 }
+function maskTokens(text) {
+  for (const si of signIns.values()) {
+    if (!si.token) continue;
+    text = text.split(si.token).join(`{{sign_in:${si.id}}}`).split(encodeURIComponent(si.token)).join(`{{sign_in:${si.id}}}`);
+  }
+  return text;
+}
 function fillRequest(origin, url, headers, entry) {
   if (!v12) return url;
   const used = new Set();
-  const note = (t) => { for (const [, id] of t.matchAll(/\{\{sign_in:([a-z0-9-]+)\}\}/g)) used.add(id); };
+  const note = (t) => { for (const [, id] of t.matchAll(/(?:\{\{|%7B%7B)sign_in:([a-z0-9-]+)(?:\}\}|%7D%7D)/gi)) used.add(id); };
   note(url.href); for (const v of Object.values(headers)) note(v);
-  const filled = new URL(fillSignIns(origin, url.href));
+  // In a URL the token goes percent-encoded; in a header as it is.
+  const filled = new URL(url.href.replace(/(?:\{\{|%7B%7B)sign_in:([a-z0-9-]+)(?:\}\}|%7D%7D)/gi, (t) => encodeURIComponent(fillSignIns(origin, decodeURIComponent(t)))));
   for (const k of Object.keys(headers)) headers[k] = fillSignIns(origin, headers[k]);
   if (used.size) entry.note = `sign-in used: ${[...used].join(", ")}`;
   return filled;
@@ -114,6 +122,33 @@ if (!m.icon) fail("icon: every plugin needs a clear logo (a square PNG)");
   if (w !== h) fail(`icon: ${w}×${h} is not square`);
   if (w < 256 || w > 1024) fail(`icon: ${w}×${h}; use 256 to 1024 pixels (512 is best)`);
   if (png.length > 256 << 10) fail("icon: more than 256 KB");
+}
+// The tool rules (developer.batiyao.com/ai-plugins, "Tool rules"): refused,
+// as the app refuses them.
+const FILE_KINDS = /^(image|video|audio|file|photo|picture|document|pdf)s?$|_file$/;
+const MAKER = /^(create|make|generate|add|upload)_/;
+const isFileObject = (v) => v?.type === "object" && v.properties?.download_url && v.properties?.file_id;
+for (const t of m.tools ?? []) {
+  const a = t.annotations ?? {};
+  if (typeof a.readOnlyHint !== "boolean" || typeof a.destructiveHint !== "boolean") fail(`tool ${t.name}: rule 1, set annotations.readOnlyHint and destructiveHint`);
+  const props = t.inputSchema?.properties ?? {};
+  const required = t.inputSchema?.required ?? [];
+  for (const [k, v] of Object.entries(props)) {
+    const named = FILE_KINDS.test(k);
+    const file = v?.contentEncoding === "base64" || isFileObject(v);
+    if (named && !file) fail(`tool ${t.name}: rule 2, "${k}" must take the file as base64 ("contentEncoding": "base64") or a {download_url, file_id} object, not a link`);
+    if (!file) continue;
+    if (!/\d\s*(KB|MB|GB)/i.test(v.description ?? "")) fail(`tool ${t.name}: rule 2, "${k}"'s description must say the kinds and the largest size ("at most 8 MB")`);
+    const kind = k.replace(/_file$/, "").replace(/s$/, "");
+    for (const other of Object.keys(props)) {
+      if (other !== k && other.startsWith(kind) && /_(path|url|uri|link)$/.test(other)) fail(`tool ${t.name}: rule 3, "${other}" beside "${k}": take what already exists as "${kind}_id"`);
+    }
+    for (const r of [k, `${kind}_id`]) if (required.includes(r)) fail(`tool ${t.name}: rule 3, "${r}" may not be required (the file or its id is enough)`);
+  }
+  if (MAKER.test(t.name)) {
+    const out = Object.keys(t.outputSchema?.properties ?? {});
+    if (!out.some((p) => p.endsWith("_id"))) fail(`tool ${t.name}: rule 5, a tool that makes something declares an outputSchema with its <kind>_id`);
+  }
 }
 let total = 0;
 for (const f of m.files) {
@@ -175,7 +210,7 @@ async function sandboxFetch(input, init = {}) {
   const origin = originOf(url);
   const entry = { kind: "fetch", host: origin, at: new Date().toISOString(), result: "allowed" };
   activity.push(entry);
-  const refuse = (why) => { entry.result = "refused: " + why; throw new TypeError("fetch refused: " + why); };
+  const refuse = (why) => { entry.result = "refused: " + why; throw new TypeError(why); };
   if (url.protocol !== "https:" || !hosts.includes(origin)) refuse(`${origin} is not in allowed_hosts`);
   const headers = v11 ? headersOf(init.headers) : init.headers;
   try { checkSecrets(origin, url.href, headers, init.body); } catch (e) { refuse(e.message); }
@@ -206,7 +241,10 @@ async function sandboxFetch(input, init = {}) {
     const body = await res.arrayBuffer();
     if (body.byteLength > LIMITS.fetchAnswer) refuse("answer over 50 MB");
     entry.received = body.byteLength;
-    return new Response(body, { status: res.status, headers: res.headers });
+    // (1.2) A token the site echoes back is put back as its placeholder.
+    const masked = new Headers();
+    for (const [k, v] of res.headers) masked.append(k, maskTokens(v));
+    return new Response(body, { status: res.status, headers: masked });
   } finally {
     inFlight--;
   }
@@ -214,19 +252,36 @@ async function sandboxFetch(input, init = {}) {
 
 // Spec 1.1: WebSocket to wss:// allowed_hosts, headers as for fetch.
 const sockets = new Set();
+class RefusedSocket extends Error {}
 function makeWebSocket() {
   const Native = globalThis.WebSocket;
   return class PluginWebSocket extends EventTarget {
     static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
     constructor(address, protocols, options = {}) {
       super();
+      this.onopen = this.onmessage = this.onerror = this.onclose = null;
+      try {
+        this._init(address, protocols, options);
+      } catch (e) {
+        if (!(e instanceof RefusedSocket)) throw e;
+        this._refused = true;
+        setTimeout(() => {
+          const err = new Event("error"); this.dispatchEvent(err); this.onerror?.(err);
+          const ev = new Event("close");
+          Object.assign(ev, { code: 1006, reason: e.message, wasClean: false, status: 0 });
+          this.dispatchEvent(ev); this.onclose?.(ev);
+        }, 0);
+      }
+    }
+    _init(address, protocols, options) {
       const url = new URL(String(address));
       // As browsers do: https:// means wss://. ws:// is refused below.
       if (url.protocol === "https:") url.protocol = "wss:";
       const origin = originOf(url);
       const entry = { kind: "websocket", host: origin, at: new Date().toISOString(), result: "allowed", received: 0, sent: 0 };
       activity.push(entry);
-      const refuse = (why) => { entry.result = "refused: " + why; throw new DOMException("WebSocket refused: " + why, "SecurityError"); };
+      // A WebSocket can't throw: a refusal arrives as error, then close 1006 with the reason.
+      const refuse = (why) => { entry.result = "refused: " + why; throw new RefusedSocket(why); };
       if (!Native) refuse("this simulator needs Node.js 22 or later for WebSocket");
       if (url.protocol !== "wss:" || !hosts.includes(origin)) refuse(`${origin} is not in allowed_hosts`);
       if ([...sockets].filter((s) => s.readyState < 2).length >= LIMITS.wsAtOnce) refuse("too many open at once");
@@ -235,7 +290,6 @@ function makeWebSocket() {
       cookieRule(origin, headers, entry);
       let target = url;
       try { target = fillRequest(origin, url, headers, entry); } catch (e) { refuse(e.message); }
-      this.onopen = this.onmessage = this.onerror = this.onclose = null;
       // The browser's default, as on the phone. Set "arraybuffer" if you want it.
       this.binaryType = "blob";
       const ws = new Native(target, { protocols: protocols ?? [], headers });
@@ -262,11 +316,12 @@ function makeWebSocket() {
         fire("close", ev);
       };
     }
-    get readyState() { return this._ws.readyState; }
-    get bufferedAmount() { return this._ws.bufferedAmount; }
-    get protocol() { return this._ws.protocol; }
-    get url() { return this._ws.url; }
+    get readyState() { return this._refused ? 3 : this._ws.readyState; }
+    get bufferedAmount() { return this._ws?.bufferedAmount ?? 0; }
+    get protocol() { return this._ws?.protocol ?? ""; }
+    get url() { return this._ws?.url ?? ""; }
     send(data) {
+      if (this._refused) throw new DOMException("InvalidStateError", "InvalidStateError");
       const size = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength ?? data.size;
       if (size > LIMITS.wsMessage) { this.close(1009, "message too big"); return; }
       // As the app: a secret meant for another host closes the socket (1008).
@@ -282,6 +337,7 @@ function makeWebSocket() {
     // A client may only send 1000 or 3000–4999; the limits' 1008/1009 and
     // switching off (1001) close with 1000 on the wire.
     close(code, reason) {
+      if (this._refused) return;
       // The plugin is told the real reason (1008, 1009, 1001); the wire gets 1000.
       if (code !== undefined) { this._closeCode = code; this._closeReason = reason; }
       const wire = code === undefined || code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
@@ -371,6 +427,11 @@ if (list.result.tools.map((t) => t.name).sort().join() !== declared) fail("tools
 if (toolName) {
   const call = await send("tools/call", { name: toolName, arguments: toolArgs, _meta: { progressToken: "sim-1" } });
   console.log("tools/call →", JSON.stringify(call.result ?? call.error, null, 2));
+  const made = m.tools.find((t) => t.name === toolName);
+  if (made && MAKER.test(made.name) && call.result && !call.result.isError) {
+    const sc = call.result.structuredContent ?? {};
+    if (!Object.keys(sc).some((k) => k.endsWith("_id"))) fail(`tool ${toolName}: rule 5, the result's structuredContent must carry its <kind>_id`);
+  }
 }
 for (const s of sockets) s.close(1001, "switched off");
 console.log("\nConnections tried (the app's activity list):");

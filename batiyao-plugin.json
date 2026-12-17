@@ -2,7 +2,7 @@
   "batiyao_plugin": "1.1",
   "name": "muse-agent",
   "display_name": "Muse agent (unofficial)",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Your muse.ai agent in Batiyao: chat with Muse, have it write text and make images and videos (also from its own pictures and videos), and read or manage your chats, feed, goals, ideas, tasks and Muse Mail. Unofficial; signs in with your muse.ai cookie.",
   "author": {
     "name": "abhinavasr",
@@ -333,9 +333,13 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "The job_id from send_message or a make_ tool"
+          },
           "after_seq": {
             "type": "integer",
-            "description": "The after_seq from send_message or a make_ tool"
+            "description": "Or the after_seq it returned (older answers)"
           },
           "session_id": {
             "type": "string",
@@ -345,9 +349,67 @@
             "type": "boolean",
             "description": "Only if they want to see the pictures or videos themselves (default true)"
           }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "working"
+            ],
+            "description": "done = Muse finished. working = not yet: call get_reply with job_id"
+          },
+          "image_id": {
+            "type": "string",
+            "description": "The picture Muse made: a sandbox://workspace/... address, to pass on as-is"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "The video Muse made: a sandbox://workspace/... address, to pass on as-is"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "This request, for get_reply"
+          },
+          "reply": {
+            "type": "string",
+            "description": "Muse's answer"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "The answer's message_id"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The side chat it went to, if not the main chat"
+          },
+          "after_seq": {
+            "type": "integer",
+            "description": "Same as job_id, as a number"
+          },
+          "files": {
+            "type": "array",
+            "description": "Everything Muse made, each with its path, kind and image_id or video_id",
+            "items": {
+              "type": "object"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "not_attached": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
         },
         "required": [
-          "after_seq"
+          "status",
+          "job_id"
         ]
       },
       "annotations": {
@@ -397,6 +459,59 @@
           "text"
         ]
       },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "working"
+            ],
+            "description": "done = Muse finished. working = not yet: call get_reply with job_id"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "This request, for get_reply"
+          },
+          "reply": {
+            "type": "string",
+            "description": "Muse's answer"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "The answer's message_id"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The side chat it went to, if not the main chat"
+          },
+          "after_seq": {
+            "type": "integer",
+            "description": "Same as job_id, as a number"
+          },
+          "files": {
+            "type": "array",
+            "description": "Everything Muse made, each with its path, kind and image_id or video_id",
+            "items": {
+              "type": "object"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "not_attached": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "job_id"
+        ]
+      },
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false
@@ -425,6 +540,59 @@
         },
         "required": [
           "prompt"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "working"
+            ],
+            "description": "done = Muse finished. working = not yet: call get_reply with job_id"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "This request, for get_reply"
+          },
+          "reply": {
+            "type": "string",
+            "description": "Muse's answer"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "The answer's message_id"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The side chat it went to, if not the main chat"
+          },
+          "after_seq": {
+            "type": "integer",
+            "description": "Same as job_id, as a number"
+          },
+          "files": {
+            "type": "array",
+            "description": "Everything Muse made, each with its path, kind and image_id or video_id",
+            "items": {
+              "type": "object"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "not_attached": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "job_id"
         ]
       },
       "annotations": {
@@ -457,6 +625,63 @@
           "prompt"
         ]
       },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "working"
+            ],
+            "description": "done = Muse finished. working = not yet: call get_reply with job_id"
+          },
+          "image_id": {
+            "type": "string",
+            "description": "The picture Muse made: a sandbox://workspace/... address, to pass on as-is"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "This request, for get_reply"
+          },
+          "reply": {
+            "type": "string",
+            "description": "Muse's answer"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "The answer's message_id"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The side chat it went to, if not the main chat"
+          },
+          "after_seq": {
+            "type": "integer",
+            "description": "Same as job_id, as a number"
+          },
+          "files": {
+            "type": "array",
+            "description": "Everything Muse made, each with its path, kind and image_id or video_id",
+            "items": {
+              "type": "object"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "not_attached": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "job_id"
+        ]
+      },
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false
@@ -485,6 +710,63 @@
         },
         "required": [
           "prompt"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "working"
+            ],
+            "description": "done = Muse finished. working = not yet: call get_reply with job_id"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "The video Muse made: a sandbox://workspace/... address, to pass on as-is"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "This request, for get_reply"
+          },
+          "reply": {
+            "type": "string",
+            "description": "Muse's answer"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "The answer's message_id"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The side chat it went to, if not the main chat"
+          },
+          "after_seq": {
+            "type": "integer",
+            "description": "Same as job_id, as a number"
+          },
+          "files": {
+            "type": "array",
+            "description": "Everything Muse made, each with its path, kind and image_id or video_id",
+            "items": {
+              "type": "object"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "not_attached": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "job_id"
         ]
       },
       "annotations": {
@@ -530,6 +812,63 @@
           "prompt"
         ]
       },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "working"
+            ],
+            "description": "done = Muse finished. working = not yet: call get_reply with job_id"
+          },
+          "image_id": {
+            "type": "string",
+            "description": "The picture Muse made: a sandbox://workspace/... address, to pass on as-is"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "This request, for get_reply"
+          },
+          "reply": {
+            "type": "string",
+            "description": "Muse's answer"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "The answer's message_id"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The side chat it went to, if not the main chat"
+          },
+          "after_seq": {
+            "type": "integer",
+            "description": "Same as job_id, as a number"
+          },
+          "files": {
+            "type": "array",
+            "description": "Everything Muse made, each with its path, kind and image_id or video_id",
+            "items": {
+              "type": "object"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "not_attached": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "job_id"
+        ]
+      },
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false
@@ -570,6 +909,63 @@
           }
         }
       },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "working"
+            ],
+            "description": "done = Muse finished. working = not yet: call get_reply with job_id"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "The video Muse made: a sandbox://workspace/... address, to pass on as-is"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "This request, for get_reply"
+          },
+          "reply": {
+            "type": "string",
+            "description": "Muse's answer"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "The answer's message_id"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The side chat it went to, if not the main chat"
+          },
+          "after_seq": {
+            "type": "integer",
+            "description": "Same as job_id, as a number"
+          },
+          "files": {
+            "type": "array",
+            "description": "Everything Muse made, each with its path, kind and image_id or video_id",
+            "items": {
+              "type": "object"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "not_attached": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "job_id"
+        ]
+      },
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false
@@ -609,6 +1005,63 @@
             "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
           }
         }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "working"
+            ],
+            "description": "done = Muse finished. working = not yet: call get_reply with job_id"
+          },
+          "image_id": {
+            "type": "string",
+            "description": "The picture Muse made: a sandbox://workspace/... address, to pass on as-is"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "This request, for get_reply"
+          },
+          "reply": {
+            "type": "string",
+            "description": "Muse's answer"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "The answer's message_id"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The side chat it went to, if not the main chat"
+          },
+          "after_seq": {
+            "type": "integer",
+            "description": "Same as job_id, as a number"
+          },
+          "files": {
+            "type": "array",
+            "description": "Everything Muse made, each with its path, kind and image_id or video_id",
+            "items": {
+              "type": "object"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "not_attached": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "job_id"
+        ]
       },
       "annotations": {
         "readOnlyHint": false,

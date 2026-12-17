@@ -107,8 +107,8 @@ doesn't open sign-in pages for plugins, so there is no in-app sign-in.
 
 Pictures come back as images and videos as attached files. Muse can take a
 few minutes for a video: the tools keep the call alive with progress updates
-for up to 280 seconds, and if Muse still isn't done they return an
-`after_seq` for `get_reply` to collect it later.
+for up to 280 seconds, and if Muse still isn't done they return a
+`job_id` for `get_reply` to collect it later.
 
 **Your own pictures and videos.** `edit_image`, `animate_image` and
 `image_from_video` take a picture or video clip from your phone, and

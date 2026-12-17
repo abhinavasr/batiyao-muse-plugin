@@ -6457,6 +6457,24 @@
   var READ = { readOnlyHint: true, destructiveHint: false };
   var limit = (max, dflt) => ({ type: "integer", minimum: 1, maximum: max, description: `How many to return, 1 to ${max} (default ${dflt})` });
   var chatId = { type: "string", description: "A side chat's session_id, from list_chats. Leave out for the main chat." };
+  var addr = (what) => ({ type: "string", description: `${what}: a sandbox://workspace/... address, to pass on as-is` });
+  var resultSchema = (made) => ({
+    type: "object",
+    properties: {
+      status: { type: "string", enum: ["done", "working"], description: "done = Muse finished. working = not yet: call get_reply with job_id" },
+      ...made.includes("image") ? { image_id: addr("The picture Muse made") } : {},
+      ...made.includes("video") ? { video_id: addr("The video Muse made") } : {},
+      job_id: { type: "string", description: "This request, for get_reply" },
+      reply: { type: "string", description: "Muse's answer" },
+      message_id: { type: "string", description: "The answer's message_id" },
+      session_id: { type: "string", description: "The side chat it went to, if not the main chat" },
+      after_seq: { type: "integer", description: "Same as job_id, as a number" },
+      files: { type: "array", description: "Everything Muse made, each with its path, kind and image_id or video_id", items: { type: "object" } },
+      note: { type: "string" },
+      not_attached: { type: "array", items: { type: "object" } }
+    },
+    required: ["status", "job_id"]
+  });
   var READ_DEFS = [
     {
       name: "muse_status",
@@ -6584,12 +6602,13 @@
       inputSchema: {
         type: "object",
         properties: {
-          after_seq: { type: "integer", description: "The after_seq from send_message or a make_ tool" },
+          job_id: { type: "string", description: "The job_id from send_message or a make_ tool" },
+          after_seq: { type: "integer", description: "Or the after_seq it returned (older answers)" },
           session_id: chatId,
           include_files: { type: "boolean", description: "Only if they want to see the pictures or videos themselves (default true)" }
-        },
-        required: ["after_seq"]
-      }
+        }
+      },
+      outputSchema: resultSchema(["image", "video"])
     }
   ].map((t) => ({ ...t, annotations: READ }));
   var WRITE = { readOnlyHint: false, destructiveHint: false };
@@ -6616,42 +6635,49 @@
         },
         required: ["text"]
       },
+      outputSchema: resultSchema([]),
       annotations: WRITE
     },
     {
       name: "write_text",
       description: "Have Muse write text (a note, post, email, story or summary) from what you describe, and get the text back.",
       inputSchema: { type: "object", properties: { prompt: prompt('What to write, e.g. "a short birthday note for my sister"'), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+      outputSchema: resultSchema([]),
       annotations: WRITE
     },
     {
       name: "make_image",
       description: "Have Muse make a picture from a description, and get the picture back.",
       inputSchema: { type: "object", properties: { prompt: prompt("What the picture shows"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+      outputSchema: resultSchema(["image"]),
       annotations: WRITE
     },
     {
       name: "make_video",
       description: "Have Muse make a short video from a description, and get the video back (or an after_seq to fetch it later).",
       inputSchema: { type: "object", properties: { prompt: prompt("What happens in the video"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+      outputSchema: resultSchema(["video"]),
       annotations: WRITE
     },
     {
       name: "edit_image",
       description: "Send ONE picture (PNG, JPEG, WebP, GIF or HEIC, from the phone or already in Muse) and have Muse make a new picture from it, changed as you describe. The original stays. Give image or image_id.",
       inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("How to change it"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+      outputSchema: resultSchema(["image"]),
       annotations: WRITE
     },
     {
       name: "animate_image",
       description: "Send ONE picture (from the phone or already in Muse) and have Muse make a short video from it, moving as you describe. Give image or image_id.",
       inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("What should move or happen"), session_id: chatId, wait_seconds: waitSec } },
+      outputSchema: resultSchema(["video"]),
       annotations: WRITE
     },
     {
       name: "image_from_video",
       description: "Send ONE video clip (MP4, MOV or WebM, from the phone or already in Muse) and have Muse make a picture from it: a still, a thumbnail or a poster, as you describe. Give video or video_id.",
       inputSchema: { type: "object", properties: { video: upload("The video clip"), video_id: source("video clip", "video_id"), filename: fileName, prompt: prompt('What picture to make from it, e.g. "a poster from the best moment"'), session_id: chatId, wait_seconds: waitSec } },
+      outputSchema: resultSchema(["image"]),
       annotations: WRITE
     },
     {
@@ -7226,6 +7252,15 @@
     const asked = Number.isInteger(args.wait_seconds) ? Math.max(5, Math.min(280, args.wait_seconds)) : dflt;
     return 1e3 * (ctx.longCalls ? asked : Math.min(asked, SHORT_WAIT_S));
   }
+  var jobId = (sessionId, seq) => sessionId ? `${sessionId}:${seq}` : String(seq);
+  function parseJob(args) {
+    if (typeof args.job_id === "string" && /^(?:(.+):)?(\d+)$/.test(args.job_id.trim())) {
+      const [, sid, seq] = args.job_id.trim().match(/^(?:(.+):)?(\d+)$/);
+      return { sessionId: sid || args.session_id || void 0, afterSeq: Number(seq) };
+    }
+    if (Number.isInteger(args.after_seq)) return { sessionId: args.session_id || void 0, afterSeq: args.after_seq };
+    throw new UserError("Give the job_id from send_message or a make_ tool.");
+  }
   function idOf(args, kind) {
     return args[`${kind}_id`] || args[`${kind}_path`] || (kind === "file" ? args.image_id || args.video_id : void 0) || void 0;
   }
@@ -7248,12 +7283,13 @@
     const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt), wantFiles, progress: ctx.progress });
     const summary = drop({
       status: got.finished ? "done" : "working",
+      job_id: jobId(sessionId, baseline),
       after_seq: baseline,
       session_id: sessionId,
       reply: got.reply?.text,
       message_id: got.reply?.message_id,
       files: got.files.length ? got.files : void 0,
-      note: got.finished ? void 0 : `Muse is still working on it. Call get_reply with after_seq ${baseline}${sessionId ? ` and session_id ${sessionId}` : ""} in a minute.`
+      note: got.finished ? void 0 : `Muse is still working on it. Call get_reply with job_id ${jobId(sessionId, baseline)} in a minute.`
     });
     withIds(summary, got.files);
     if (!wantFiles || !got.files.length) return summary;
@@ -7264,10 +7300,12 @@
   var ACTIONS = { pin: "pin", unpin: "unpin", archive: "archive", unarchive: "unarchive" };
   Object.assign(HANDLERS, {
     async get_reply(gw, args) {
-      if (!Number.isInteger(args.after_seq)) throw new UserError("Give the after_seq from send_message or a make_ tool.");
-      const got = await since(gw, args.session_id || void 0, args.after_seq, 30);
+      const job = parseJob(args);
+      const got = await since(gw, job.sessionId, job.afterSeq, 30);
       const summary = drop({
         status: got.reply || got.files.length ? "done" : "working",
+        job_id: jobId(job.sessionId, job.afterSeq),
+        session_id: job.sessionId,
         reply: got.reply?.text,
         message_id: got.reply?.message_id,
         files: got.files.length ? got.files : void 0,
@@ -7384,7 +7422,7 @@
   });
 
   // src/plugin.js
-  var SERVER_INFO = { name: "muse-agent", version: "0.3.2" };
+  var SERVER_INFO = { name: "muse-agent", version: "0.3.3" };
   var log = (msg) => console.log(msg);
   var gateway = null;
   function gatewayFor(config) {

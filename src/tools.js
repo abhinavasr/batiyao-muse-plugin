@@ -215,6 +215,17 @@ function waitMs(args, ctx, dflt) {
   return 1000 * (ctx.longCalls ? asked : Math.min(asked, SHORT_WAIT_S));
 }
 
+// A job is "<after_seq>" in the main chat or "<session_id>:<after_seq>".
+const jobId = (sessionId, seq) => (sessionId ? `${sessionId}:${seq}` : String(seq));
+function parseJob(args) {
+  if (typeof args.job_id === "string" && /^(?:(.+):)?(\d+)$/.test(args.job_id.trim())) {
+    const [, sid, seq] = args.job_id.trim().match(/^(?:(.+):)?(\d+)$/);
+    return { sessionId: sid || args.session_id || undefined, afterSeq: Number(seq) };
+  }
+  if (Number.isInteger(args.after_seq)) return { sessionId: args.session_id || undefined, afterSeq: args.after_seq };
+  throw new UserError("Give the job_id from send_message or a make_ tool.");
+}
+
 // The id of something in Muse, by Batiyao's naming (image_id, video_id,
 // file_id). The older *_path names still work.
 function idOf(args, kind) {
@@ -243,13 +254,14 @@ async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = []
   const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt), wantFiles, progress: ctx.progress });
   const summary = drop({
     status: got.finished ? "done" : "working",
+    job_id: jobId(sessionId, baseline),
     after_seq: baseline,
     session_id: sessionId,
     reply: got.reply?.text,
     message_id: got.reply?.message_id,
     files: got.files.length ? got.files : undefined,
     note: got.finished ? undefined
-      : `Muse is still working on it. Call get_reply with after_seq ${baseline}${sessionId ? ` and session_id ${sessionId}` : ""} in a minute.`,
+      : `Muse is still working on it. Call get_reply with job_id ${jobId(sessionId, baseline)} in a minute.`,
   });
   withIds(summary, got.files);
   if (!wantFiles || !got.files.length) return summary;
@@ -262,10 +274,12 @@ const ACTIONS = { pin: "pin", unpin: "unpin", archive: "archive", unarchive: "un
 
 Object.assign(HANDLERS, {
   async get_reply(gw, args) {
-    if (!Number.isInteger(args.after_seq)) throw new UserError("Give the after_seq from send_message or a make_ tool.");
-    const got = await since(gw, args.session_id || undefined, args.after_seq, 30);
+    const job = parseJob(args);
+    const got = await since(gw, job.sessionId, job.afterSeq, 30);
     const summary = drop({
       status: got.reply || got.files.length ? "done" : "working",
+      job_id: jobId(job.sessionId, job.afterSeq),
+      session_id: job.sessionId,
       reply: got.reply?.text, message_id: got.reply?.message_id,
       files: got.files.length ? got.files : undefined, newest_seq: got.lastSeq,
       note: got.reply || got.files.length ? undefined : "Nothing from Muse yet. Try again in a minute.",

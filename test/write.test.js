@@ -162,6 +162,18 @@ test("the attached file wins over an id the model also wrote", async () => {
   g.close();
 });
 
+test("results match the declared outputSchema, with an id even while working", async () => {
+  const { TOOL_DEFS } = await import("../src/tool-defs.js");
+  const { fake } = chatFake({ replyAfter: 150, mediaAfter: 200 });
+  const g = gwOf(fake);
+  const slow = await HANDLERS.make_image(g, { prompt: "slow", wait_seconds: 5 }, ctx({ longCalls: false }));
+  const sc = slow.$structured ?? slow;
+  const schema = TOOL_DEFS.find((t) => t.name === "make_image").outputSchema;
+  for (const r of schema.required) assert.ok(r in sc, `has ${r}`);
+  assert.ok(Object.keys(sc).some((k) => k.endsWith("_id")));
+  g.close();
+});
+
 test("make_ tools return image_id and video_id for the next step", async () => {
   const { fake } = chatFake();
   const g = gwOf(fake);
@@ -197,7 +209,7 @@ test("a slow job returns after_seq, and get_reply fetches it later", async () =>
   // the wait was cut short on purpose: see how get_reply picks it up
   assert.ok(["working", "done"].includes(out.status ?? out.$structured.status));
   await new Promise((r) => setTimeout(r, 300));
-  const later = await HANDLERS.get_reply(g, { after_seq: 5 }, ctx());
+  const later = await HANDLERS.get_reply(g, { job_id: (out.job_id ?? out.$structured.job_id) }, ctx());
   assert.equal(later.$structured.status, "done");
   assert.equal(later.$structured.reply, "Done: Make an image: slow");
   assert.ok(later.$content.some((x) => x.type === "image"));
@@ -209,7 +221,8 @@ test("with no reply in time it says so and how to follow up", async () => {
   const g = gwOf(fake);
   const out = await HANDLERS.write_text(g, { prompt: "a haiku", wait_seconds: 5 }, ctx({ longCalls: true }));
   assert.equal(out.status, "working");
-  assert.match(out.note, /get_reply with after_seq 5/);
+  assert.match(out.note, /get_reply with job_id 5/);
+  assert.equal(out.job_id, "5");
   g.close();
 }, { timeout: 10_000 });
 

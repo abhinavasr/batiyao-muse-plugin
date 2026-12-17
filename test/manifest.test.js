@@ -93,3 +93,22 @@ test("tools: named, described, schemas and both hints", () => {
   }
   assert.ok(m.tools.filter((t) => t.annotations.destructiveHint).every((t) => t.name.startsWith("delete_")));
 });
+
+test("tool rules 2, 3 and 5: files as base64 with a size, <kind>_id not paths, makers declare their id", () => {
+  const KIND = /^(image|video|audio|file|photo|picture|document|pdf)$|_file$/;
+  for (const t of m.tools) {
+    const props = t.inputSchema.properties ?? {};
+    const required = t.inputSchema.required ?? [];
+    for (const [k, v] of Object.entries(props)) {
+      if (!KIND.test(k)) continue;
+      assert.equal(v.contentEncoding, "base64", `${t.name}.${k}`);
+      assert.match(v.description, /\d\s*(KB|MB|GB)/i, `${t.name}.${k} says its size`);
+      const kind = k.replace(/_file$/, "");
+      for (const other of Object.keys(props)) assert.ok(!(other.startsWith(kind) && /_(path|url|uri|link)$/.test(other)), `${t.name}.${other}`);
+      for (const r of [k, `${kind}_id`]) assert.ok(!required.includes(r), `${t.name}: ${r} not required`);
+    }
+    if (/^(create|make|generate|add|upload)_/.test(t.name)) {
+      assert.ok(Object.keys(t.outputSchema?.properties ?? {}).some((p) => p.endsWith("_id")), `${t.name} declares its id`);
+    }
+  }
+});

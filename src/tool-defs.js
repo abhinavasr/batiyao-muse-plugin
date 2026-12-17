@@ -4,6 +4,28 @@ const READ = { readOnlyHint: true, destructiveHint: false };
 const limit = (max, dflt) => ({ type: "integer", minimum: 1, maximum: max, description: `How many to return, 1 to ${max} (default ${dflt})` });
 const chatId = { type: "string", description: "A side chat's session_id, from list_chats. Leave out for the main chat." };
 
+// What send_message, the make_ tools and get_reply return. Every result
+// carries an id: image_id / video_id for what Muse made, and job_id while it
+// is still working, for get_reply.
+const addr = (what) => ({ type: "string", description: `${what}: a sandbox://workspace/... address, to pass on as-is` });
+const resultSchema = (made) => ({
+  type: "object",
+  properties: {
+    status: { type: "string", enum: ["done", "working"], description: "done = Muse finished. working = not yet: call get_reply with job_id" },
+    ...(made.includes("image") ? { image_id: addr("The picture Muse made") } : {}),
+    ...(made.includes("video") ? { video_id: addr("The video Muse made") } : {}),
+    job_id: { type: "string", description: "This request, for get_reply" },
+    reply: { type: "string", description: "Muse's answer" },
+    message_id: { type: "string", description: "The answer's message_id" },
+    session_id: { type: "string", description: "The side chat it went to, if not the main chat" },
+    after_seq: { type: "integer", description: "Same as job_id, as a number" },
+    files: { type: "array", description: "Everything Muse made, each with its path, kind and image_id or video_id", items: { type: "object" } },
+    note: { type: "string" },
+    not_attached: { type: "array", items: { type: "object" } },
+  },
+  required: ["status", "job_id"],
+});
+
 const READ_DEFS = [
   {
     name: "muse_status",
@@ -131,12 +153,13 @@ const READ_DEFS = [
     inputSchema: {
       type: "object",
       properties: {
-        after_seq: { type: "integer", description: "The after_seq from send_message or a make_ tool" },
+        job_id: { type: "string", description: "The job_id from send_message or a make_ tool" },
+        after_seq: { type: "integer", description: "Or the after_seq it returned (older answers)" },
         session_id: chatId,
         include_files: { type: "boolean", description: "Only if they want to see the pictures or videos themselves (default true)" },
       },
-      required: ["after_seq"],
     },
+    outputSchema: resultSchema(["image", "video"]),
   },
 ].map((t) => ({ ...t, annotations: READ }));
 
@@ -166,42 +189,49 @@ const WRITE_DEFS = [
       },
       required: ["text"],
     },
+    outputSchema: resultSchema([]),
     annotations: WRITE,
   },
   {
     name: "write_text",
     description: "Have Muse write text (a note, post, email, story or summary) from what you describe, and get the text back.",
     inputSchema: { type: "object", properties: { prompt: prompt("What to write, e.g. \"a short birthday note for my sister\""), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+    outputSchema: resultSchema([]),
     annotations: WRITE,
   },
   {
     name: "make_image",
     description: "Have Muse make a picture from a description, and get the picture back.",
     inputSchema: { type: "object", properties: { prompt: prompt("What the picture shows"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+    outputSchema: resultSchema(["image"]),
     annotations: WRITE,
   },
   {
     name: "make_video",
     description: "Have Muse make a short video from a description, and get the video back (or an after_seq to fetch it later).",
     inputSchema: { type: "object", properties: { prompt: prompt("What happens in the video"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+    outputSchema: resultSchema(["video"]),
     annotations: WRITE,
   },
   {
     name: "edit_image",
     description: "Send ONE picture (PNG, JPEG, WebP, GIF or HEIC, from the phone or already in Muse) and have Muse make a new picture from it, changed as you describe. The original stays. Give image or image_id.",
     inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("How to change it"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+    outputSchema: resultSchema(["image"]),
     annotations: WRITE,
   },
   {
     name: "animate_image",
     description: "Send ONE picture (from the phone or already in Muse) and have Muse make a short video from it, moving as you describe. Give image or image_id.",
     inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("What should move or happen"), session_id: chatId, wait_seconds: waitSec } },
+    outputSchema: resultSchema(["video"]),
     annotations: WRITE,
   },
   {
     name: "image_from_video",
     description: "Send ONE video clip (MP4, MOV or WebM, from the phone or already in Muse) and have Muse make a picture from it: a still, a thumbnail or a poster, as you describe. Give video or video_id.",
     inputSchema: { type: "object", properties: { video: upload("The video clip"), video_id: source("video clip", "video_id"), filename: fileName, prompt: prompt("What picture to make from it, e.g. \"a poster from the best moment\""), session_id: chatId, wait_seconds: waitSec } },
+    outputSchema: resultSchema(["image"]),
     annotations: WRITE,
   },
   {
