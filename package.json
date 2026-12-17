@@ -1,0 +1,21 @@
+{
+  "name": "muse-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A Batiyao AI plugin for your muse.ai agent, ported from muse-cli.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/manifest.mjs && esbuild src/plugin.js --bundle --format=iife --platform=neutral --main-fields=module,main --target=es2022 --legal-comments=eof --outfile=dist/plugin.js",
+    "test": "node --test test/*.test.js",
+    "simulate": "node tools/simulate.mjs ."
+  },
+  "dependencies": {
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
