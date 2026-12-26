@@ -7590,7 +7590,7 @@
   });
 
   // src/plugin.js
-  var SERVER_INFO = { name: "muse-agent", version: "0.6.0" };
+  var SERVER_INFO = { name: "muse-agent", version: "0.6.1" };
   var log = (msg) => console.log(msg);
   function savedSession(pasted) {
     const of = Array.from(sha256(new TextEncoder().encode(String(pasted ?? ""))), (b) => b.toString(16).padStart(2, "0")).join("");
