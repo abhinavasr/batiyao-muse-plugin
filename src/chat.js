@@ -53,15 +53,18 @@ export async function since(gw, sessionId, baseline, limit = 20) {
   const evs = (await history(gw, sessionId, limit)).filter((e) => (e.seq ?? 0) > baseline);
   const reply = evs.find((e) => isReply(e, baseline));
   const files = [];
-  for (const e of evs) for (const f of eventFiles(e)) if (!files.some((x) => x.path === f.path)) files.push(f);
+  // Not the person's own messages: a picture they sent isn't one Muse made.
+  for (const e of evs) if (e.event_name !== "message.user") for (const f of eventFiles(e)) if (!files.some((x) => x.path === f.path)) files.push(f);
   return { reply: reply ? messageRow(reply) : null, files, lastSeq: Math.max(baseline, ...evs.map((e) => e.seq ?? 0)) };
 }
 
 // Waits until there is a reply (and, with wantFiles, a file and a quiet
 // thread), or the time is up. progress(text) keeps a long call alive.
-export async function waitFor(gw, { sessionId, baseline, waitMs, wantFiles, progress }) {
+export async function waitFor(gw, { sessionId, baseline, waitMs, wantFiles, made, progress }) {
   const start = Date.now();
   const deadline = start + waitMs;
+  // `made` ("image" or "video"): the kind of file the wait is for.
+  const enough = (files) => files.some((f) => !made || mediaKind(f) === made);
   let state = { reply: null, files: [], lastSeq: baseline };
   let quietSince = Date.now(), lastProgress = start;
   while (Date.now() < deadline) {
@@ -73,7 +76,7 @@ export async function waitFor(gw, { sessionId, baseline, waitMs, wantFiles, prog
       if (!(e instanceof GatewayError || e instanceof TimeoutError)) throw e;
     }
     const done = wantFiles
-      ? state.files.length > 0 && Date.now() - quietSince >= TIMING.settle
+      ? enough(state.files) && Date.now() - quietSince >= TIMING.settle
       : state.reply !== null;
     if (done) return { ...state, finished: true };
     if (Date.now() - lastProgress >= TIMING.progressEvery) {
@@ -82,7 +85,7 @@ export async function waitFor(gw, { sessionId, baseline, waitMs, wantFiles, prog
     }
     await sleep(Math.min(TIMING.poll, Math.max(0, deadline - Date.now())));
   }
-  return { ...state, finished: wantFiles ? state.files.length > 0 : state.reply !== null };
+  return { ...state, finished: wantFiles ? enough(state.files) : state.reply !== null };
 }
 
 // Files Muse made, as answer content. Small pictures and sounds go inline
@@ -173,10 +176,11 @@ function nameOf(path) {
   try { return decodeURIComponent(last); } catch { return last; }
 }
 
-function kindWord(f) {
-  const t = f.mime || sniffMime(new Uint8Array(0), f.path.split("?")[0], undefined);
-  return t.startsWith("image/") ? "picture" : t.startsWith("video/") ? "video" : t.startsWith("audio/") ? "sound" : "file";
+// "image", "video", "audio" or "application"..., from the file's type or name.
+export function mediaKind(f) {
+  return (f.mime || sniffMime(new Uint8Array(0), f.path.split("?")[0], undefined)).split("/")[0];
 }
+const kindWord = (f) => ({ image: "picture", video: "video", audio: "sound" })[mediaKind(f)] ?? "file";
 
 // One plain sentence per file Batiyao couldn't be given, for the phone's AI
 // to pass on. muse.ai has no public link to a file, so it points to the app.

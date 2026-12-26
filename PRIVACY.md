@@ -23,6 +23,11 @@ setting. Batiyao keeps it in the phone's secure storage. It is sent only to
 
 It connects nowhere else.
 
+**If you share it from a computer.** The Batiyao AI Engine can offer the
+plugin's picture and video tools to other people if you choose to share them.
+Their prompts and pictures then go to your Muse agent and stay in your
+muse.ai account, and what Muse makes goes back to them.
+
 **What it keeps.** On your device, in Batiyao's secure storage for this
 plugin: one random device id that Muse's chat expects with each message (as
 muse-cli keeps one), and, if muse.ai refreshed your session cookie, the

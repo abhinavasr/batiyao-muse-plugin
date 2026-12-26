@@ -2,7 +2,7 @@
 // command, shaped into short rows a small model can read.
 import { GatewayError } from "./gateway.js";
 import { UserError, obj, plain, clamp, when, drop, eventFiles, messageRow, sniffMime, toBase64 } from "./format.js";
-import { sendText, since, waitFor, filesAsContent, attachment } from "./chat.js";
+import { sendText, since, waitFor, filesAsContent, attachment, mediaKind } from "./chat.js";
 
 const MAX_FILE_BYTES = 11 * 1024 * 1024; // base64 of this fits in a 16 MB answer
 
@@ -235,23 +235,20 @@ function idOf(args, kind) {
 // image_id and video_id for what Muse made, so the phone can pass them
 // straight to the next tool (make_image's image_id into animate_image).
 function withIds(summary, files) {
-  const kindOf = (f) => {
-    const t = f.mime || sniffMime(new Uint8Array(0), f.path.split("?")[0], undefined);
-    return t.startsWith("image/") ? "image" : t.startsWith("video/") ? "video" : null;
-  };
   for (const f of files) {
-    const k = kindOf(f);
+    const k = ["image", "video"].find((x) => x === mediaKind(f));
     if (k) f[`${k}_id`] = f.path;
     if (k && !summary[`${k}_id`]) summary[`${k}_id`] = f.path;
   }
   return summary;
 }
 
-async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = [] }) {
+async function converse(gw, args, ctx, { text, made, dflt, attachments = [] }) {
+  const wantFiles = Boolean(made);
   const sessionId = args.session_id || undefined;
   const baseline = await sendText(gw, { text, sessionId, replyTo: args.reply_to_message_id, nodeId: await ctx.nodeId(), attachments });
   ctx.progress?.("Sent to Muse");
-  const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt, wantFiles), wantFiles, progress: ctx.progress });
+  const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt, wantFiles), wantFiles, made, progress: ctx.progress });
   const summary = drop({
     status: got.finished ? "done" : "working",
     job_id: jobId(sessionId, baseline),
@@ -264,11 +261,19 @@ async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = []
       : `Muse is still working on it. Call get_reply with job_id ${jobId(sessionId, baseline)} in a minute.`,
   });
   withIds(summary, got.files);
-  if (!wantFiles || !got.files.length) return summary;
-  const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls, deadline: ctx.deadline, progress: ctx.progress });
+  const results = got.files.filter((f) => mediaKind(f) === made);
+  if (!results.length) return summary;
+  // One request, one result: the newest. Any others are listed.
+  const chosen = results[results.length - 1];
+  summary[`${made}_id`] = chosen.path;
+  if (results.length > 1) summary.note = `Muse made ${results.length}; this is the newest. Call get_reply with job_id ${summary.job_id} for all of them.`;
+  const { content, skipped, note: skipNote } = await filesAsContent(gw, [chosen], { appFiles: ctx.files, longCall: ctx.longCalls, deadline: ctx.deadline, progress: ctx.progress });
   if (skipped.length) { summary.not_attached = skipped; summary.note = [summary.note, skipNote].filter(Boolean).join(" "); }
   return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...(skipNote ? [{ type: "text", text: skipNote }] : []), ...content], $structured: summary };
 }
+
+const shapeOf = (args) => (/^\d+:\d+$/.test(args.aspect_ratio ?? "") ? `, ${args.aspect_ratio} shape` : "");
+const lengthOf = (args) => (Number.isInteger(args.duration_s) ? `, ${args.duration_s} seconds long` : "");
 
 const ACTIONS = { pin: "pin", unpin: "unpin", archive: "archive", unarchive: "unarchive" };
 
@@ -292,27 +297,27 @@ Object.assign(HANDLERS, {
   },
 
   send_message: async (gw, args, ctx) => converse(gw, args, ctx, {
-    text: need(args, "text", "message"), wantFiles: false, dflt: TEXT_WAIT_S,
+    text: need(args, "text", "message"), dflt: TEXT_WAIT_S,
     attachments: args.file || idOf(args, "file")
       ? [attachment({ data: args.file, path: idOf(args, "file"), filename: args.filename, mimeType: args.mime_type }, "any", "file")] : [],
   }),
-  write_text: async (gw, args, ctx) => converse(gw, args, ctx, { text: need(args, "prompt", "text to write"), wantFiles: false, dflt: TEXT_WAIT_S }),
-  make_image: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make an image: ${need(args, "prompt", "picture")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
-  make_video: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make a video: ${need(args, "prompt", "video")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
+  write_text: async (gw, args, ctx) => converse(gw, args, ctx, { text: need(args, "prompt", "text to write"), dflt: TEXT_WAIT_S }),
+  make_image: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make one image (PNG or JPEG${shapeOf(args)}): ${need(args, "prompt", "picture")}`, made: "image", dflt: MEDIA_WAIT_S }),
+  make_video: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make one video (MP4${lengthOf(args)}${shapeOf(args)}): ${need(args, "prompt", "video")}`, made: "video", dflt: MEDIA_WAIT_S }),
   edit_image: async (gw, args, ctx) => converse(gw, args, ctx, {
     attachments: [attachment({ data: args.image, path: idOf(args, "image"), filename: args.filename }, "image", "image")],
-    text: `Make a new image from this image, changed like this: ${need(args, "prompt", "change")}`,
-    wantFiles: true, dflt: MEDIA_WAIT_S,
+    text: `Make one new image (PNG or JPEG) from this image, changed like this: ${need(args, "prompt", "change")}`,
+    made: "image", dflt: MEDIA_WAIT_S,
   }),
   animate_image: async (gw, args, ctx) => converse(gw, args, ctx, {
     attachments: [attachment({ data: args.image, path: idOf(args, "image"), filename: args.filename }, "image", "image")],
-    text: `Make a short video from this image${args.prompt ? `: ${args.prompt}` : "."}`,
-    wantFiles: true, dflt: MEDIA_WAIT_S,
+    text: `Make one short video (MP4${lengthOf(args)}) from this image, opening on the image itself${args.prompt ? `: ${args.prompt}` : "."}`,
+    made: "video", dflt: MEDIA_WAIT_S,
   }),
   image_from_video: async (gw, args, ctx) => converse(gw, args, ctx, {
     attachments: [attachment({ data: args.video, path: idOf(args, "video"), filename: args.filename }, "video", "video")],
-    text: `Make an image from this video${args.prompt ? `: ${args.prompt}` : ", using its best moment."}`,
-    wantFiles: true, dflt: MEDIA_WAIT_S,
+    text: `Make one image from this video${args.prompt ? `: ${args.prompt}` : ", using its best moment."}`,
+    made: "image", dflt: MEDIA_WAIT_S,
   }),
 
   async start_chat(gw, args) {

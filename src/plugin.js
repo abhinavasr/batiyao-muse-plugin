@@ -6,7 +6,7 @@ import { Gateway, AuthError, GatewayError, TimeoutError } from "./gateway.js";
 import { TOOL_DEFS } from "./tool-defs.js";
 import { HANDLERS, UserError } from "./tools.js";
 
-const SERVER_INFO = { name: "muse-agent", version: "0.5.0" };
+const SERVER_INFO = { name: "muse-agent", version: "0.6.0" };
 const log = (msg) => console.log(msg);
 
 // The cookie muse.ai last refreshed, in the plugin's own secure storage. It

@@ -172,6 +172,13 @@ const upload = (what) => ({ type: "string", contentEncoding: "base64", descripti
 const fileName = { type: "string", description: "The file's name, e.g. \"beach.jpg\" (optional)" };
 const waitSec = { type: "integer", minimum: 5, maximum: 220, description: "How long to wait for Muse, in seconds (default 120 for text, 220 for pictures and video)" };
 
+// Marks for the Batiyao AI Engine on a computer: which kind of work the tool
+// does. Phones ignore them. The inputs are the kind's own names; its
+// aspect_ratio and duration_s are narrowed to what Muse is asked for.
+const mark = (kind) => ({ "batiyao/kind": kind, "batiyao/model": "muse-agent", "batiyao/host": "external:muse.ai" });
+const shape = (list) => ({ type: "string", enum: list, description: "The shape, only if they ask for one: 1:1 = square, 4:5 = slightly tall, 9:16 = tall, 16:9 = wide".replace(list.includes("4:5") ? "" : "1:1 = square, 4:5 = slightly tall, ", "") });
+const seconds = { type: "integer", enum: [5], description: "5 = about 5 seconds long. Only if they ask for 5 seconds; put any other length in the prompt" };
+
 const WRITE_DEFS = [
   {
     name: "send_message",
@@ -202,16 +209,18 @@ const WRITE_DEFS = [
   {
     name: "make_image",
     description: "Have Muse make a picture from a description, and get the picture back.",
-    inputSchema: { type: "object", properties: { prompt: prompt("What the picture shows"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+    inputSchema: { type: "object", properties: { prompt: prompt("What the picture shows"), aspect_ratio: shape(["1:1", "4:5", "9:16", "16:9"]), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
     outputSchema: resultSchema(["image"]),
     annotations: WRITE,
+    _meta: mark("image.generate"),
   },
   {
     name: "make_video",
-    description: "Have Muse make a short video from a description, and get the video back (or an after_seq to fetch it later).",
-    inputSchema: { type: "object", properties: { prompt: prompt("What happens in the video"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+    description: "Have Muse make a short video from a description, and get the video back (or a job_id to fetch it later).",
+    inputSchema: { type: "object", properties: { prompt: prompt("What happens in the video"), duration_s: seconds, aspect_ratio: shape(["9:16", "16:9"]), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
     outputSchema: resultSchema(["video"]),
     annotations: WRITE,
+    _meta: mark("video.generate"),
   },
   {
     name: "edit_image",
@@ -219,13 +228,15 @@ const WRITE_DEFS = [
     inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("How to change it"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
     outputSchema: resultSchema(["image"]),
     annotations: WRITE,
+    _meta: mark("image.edit"),
   },
   {
     name: "animate_image",
     description: "Send ONE picture (from the phone or already in Muse) and have Muse make a short video from it, moving as you describe. Give image or image_id.",
-    inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("What should move or happen"), session_id: chatId, wait_seconds: waitSec } },
+    inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("What should move or happen"), duration_s: seconds, session_id: chatId, wait_seconds: waitSec } },
     outputSchema: resultSchema(["video"]),
     annotations: WRITE,
+    _meta: mark("video.animate"),
   },
   {
     name: "image_from_video",

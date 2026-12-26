@@ -83,7 +83,7 @@ test("make_image waits for the picture and returns it", async () => {
   const g = gwOf(fake);
   const c = ctx();
   const out = await HANDLERS.make_image(g, { prompt: "a cat in rain" }, c);
-  assert.equal(streams[0].items[0].text, "Make an image: a cat in rain");
+  assert.equal(streams[0].items[0].text, "Make one image (PNG or JPEG): a cat in rain");
   assert.equal(out.$structured.status, "done");
   const img = out.$content.find((x) => x.type === "image");
   assert.equal(img.mimeType, "image/png");
@@ -110,12 +110,12 @@ test("files already in Muse go as file_ref items before the text, as the web app
   await HANDLERS.image_from_video(g, { video_id: "sandbox://workspace/out/clip.mp4", prompt: "a poster" }, ctx());
   assert.deepEqual(streams[0].items, [
     { type: "file_ref", mime_type: "image/png", path: "workspace/out/pic.png", filename: "pic.png" },
-    { type: "text", text: "Make a new image from this image, changed like this: make it night" },
+    { type: "text", text: "Make one new image (PNG or JPEG) from this image, changed like this: make it night" },
   ]);
   assert.equal(streams[1].items[0].path, "workspace/out/my pic.png");
-  assert.equal(streams[1].items[1].text, "Make a short video from this image.");
+  assert.equal(streams[1].items[1].text, "Make one short video (MP4) from this image, opening on the image itself.");
   assert.deepEqual(streams[2].items[0], { type: "file_ref", mime_type: "video/mp4", path: "workspace/out/clip.mp4", filename: "clip.mp4" });
-  assert.equal(streams[2].items[1].text, "Make an image from this video: a poster");
+  assert.equal(streams[2].items[1].text, "Make one image from this video: a poster");
   g.close();
 });
 
@@ -129,7 +129,7 @@ test("files from the phone go inline: pictures as image items, other files as fi
   await HANDLERS.image_from_video(g, { video: mp4.toString("base64") }, ctx());
   await HANDLERS.send_message(g, { text: "what's this?", file: Buffer.from("%PDF-1.7 hi").toString("base64"), filename: "notes.pdf" }, ctx());
   assert.deepEqual(streams[0].items[0], { type: "image", mime_type: "image/jpeg", data_base64: jpeg.toString("base64"), filename: "my_beach__1_.jpg" });
-  assert.equal(streams[0].items[1].text, "Make a new image from this image, changed like this: add a boat");
+  assert.equal(streams[0].items[1].text, "Make one new image (PNG or JPEG) from this image, changed like this: add a boat");
   assert.deepEqual(streams[1].items[0], { type: "image", mime_type: "image/jpeg", data_base64: jpeg.toString("base64"), filename: "image.jpg" });
   assert.deepEqual(streams[2].items[0], { type: "file", mime_type: "video/mp4", data_base64: mp4.toString("base64"), filename: "video.mp4" });
   assert.equal(streams[3].items[0].type, "file");
@@ -211,7 +211,7 @@ test("a slow job returns after_seq, and get_reply fetches it later", async () =>
   await new Promise((r) => setTimeout(r, 300));
   const later = await HANDLERS.get_reply(g, { job_id: (out.job_id ?? out.$structured.job_id) }, ctx());
   assert.equal(later.$structured.status, "done");
-  assert.equal(later.$structured.reply, "Done: Make an image: slow");
+  assert.equal(later.$structured.reply, "Done: Make one image (PNG or JPEG): slow");
   assert.ok(later.$content.some((x) => x.type === "image"));
   g.close();
 });
@@ -353,4 +353,38 @@ test("the kind given to the app is read from the bytes, not the name", async () 
   const gw = { async downloadFile(p, t, { sink }) { sink(jpeg); } };
   const out = await filesAsContent(gw, [{ path: "sandbox://workspace/a.png", bytes: jpeg.length }], { appFiles: app });
   assert.equal(out.content[0].mimeType, "image/jpeg");
+});
+
+test("the four tools marked for a computer keep the kind's names and ask Muse for its shape and length", async () => {
+  const { TOOL_DEFS } = await import("../src/tool-defs.js");
+  const needs = { make_image: ["image.generate", "prompt", "aspect_ratio"], edit_image: ["image.edit", "image", "prompt"],
+    make_video: ["video.generate", "prompt", "duration_s", "aspect_ratio"], animate_image: ["video.animate", "image", "prompt", "duration_s"] };
+  const marked = TOOL_DEFS.filter((t) => t._meta);
+  assert.deepEqual(marked.map((t) => t.name).sort(), Object.keys(needs).sort());
+  for (const t of marked) {
+    const [kind, ...inputs] = needs[t.name];
+    assert.deepEqual(t._meta, { "batiyao/kind": kind, "batiyao/model": "muse-agent", "batiyao/host": "external:muse.ai" });
+    for (const i of inputs) assert.ok(t.inputSchema.properties[i], `${t.name}.${i}`);
+    for (const r of t.inputSchema.required ?? []) assert.ok(inputs.includes(r));
+  }
+  const { fake, streams } = chatFake();
+  const g = gwOf(fake);
+  await HANDLERS.make_video(g, { prompt: "waves", duration_s: 5, aspect_ratio: "9:16" }, ctx());
+  assert.equal(streams[0].items[0].text, "Make one video (MP4, 5 seconds long, 9:16 shape): waves");
+  g.close();
+});
+
+test("a picture the person sent isn't taken for the result, and one request brings one file", async () => {
+  const { fake, events } = chatFake({ makesMedia: false });
+  const g = gwOf(fake);
+  const work = HANDLERS.edit_image(g, { image: "iVBORw0KGgo=", prompt: "night" }, ctx());
+  const show = (seq, event_name, path) => events.push({ seq, event_name, payload: { data: { images: [{ path: `sandbox://workspace/${path}`, mime: "image/png" }] } } });
+  setTimeout(() => show(50, "message.user", "user/files/mine.png"), 30);
+  setTimeout(() => { show(51, "delta.presentation", "out/draft.png"); show(52, "delta.presentation", "out/pic.png"); }, 60);
+  const out = await work;
+  assert.deepEqual(out.$structured.files.map((f) => f.path), ["sandbox://workspace/out/draft.png", "sandbox://workspace/out/pic.png"]);
+  assert.equal(out.$structured.image_id, "sandbox://workspace/out/pic.png");
+  assert.equal(out.$content.filter((c) => c.type === "image").length, 1);
+  assert.match(out.$structured.note, /Muse made 2/);
+  g.close();
 });

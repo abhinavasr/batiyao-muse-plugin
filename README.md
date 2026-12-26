@@ -170,10 +170,21 @@ The same address works in the Batiyao AI Engine (0.28.0 or later):
 batiyao-engine add plugin https://github.com/abhinavasr/batiyao-muse-plugin
 ```
 
-Nothing uses its tools there yet: the engine only offers tools marked with a
-kind of work, and none of these are. A marked tool can be shared with other
-people, and here that would pass their words to your personal Muse agent,
-which can see your mail and connected services.
+The engine offers four of its tools: `make_image` (image.generate),
+`edit_image` (image.edit), `make_video` (video.generate) and `animate_image`
+(video.animate), as the model `muse-agent`. The others are for the phone.
+
+- **Think before you share them.** If you share these tools in the engine,
+  other people's words and pictures go to your personal Muse agent, in your
+  main chat. It can see your mail and connected services and can act for you,
+  and a stranger's prompt could ask it to. Kept to yourself, nobody else can
+  use them.
+- **Muse is asked, not told.** It is asked for the shape and for 5-second
+  videos in words, so a result can differ from what the engine expects, and
+  the request then fails. Run `batiyao-engine selftest plugin-muse-agent`
+  first: it makes real pictures and videos in your account.
+- A request fails if Muse needs more than about 4 minutes. The result is
+  still in your Muse chat.
 
 ## How it works
 

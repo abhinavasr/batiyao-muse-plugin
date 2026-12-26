@@ -6661,6 +6661,9 @@
   var upload = (what) => ({ type: "string", contentEncoding: "base64", description: `${what} from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name.` });
   var fileName = { type: "string", description: `The file's name, e.g. "beach.jpg" (optional)` };
   var waitSec = { type: "integer", minimum: 5, maximum: 220, description: "How long to wait for Muse, in seconds (default 120 for text, 220 for pictures and video)" };
+  var mark = (kind) => ({ "batiyao/kind": kind, "batiyao/model": "muse-agent", "batiyao/host": "external:muse.ai" });
+  var shape = (list) => ({ type: "string", enum: list, description: "The shape, only if they ask for one: 1:1 = square, 4:5 = slightly tall, 9:16 = tall, 16:9 = wide".replace(list.includes("4:5") ? "" : "1:1 = square, 4:5 = slightly tall, ", "") });
+  var seconds = { type: "integer", enum: [5], description: "5 = about 5 seconds long. Only if they ask for 5 seconds; put any other length in the prompt" };
   var WRITE_DEFS = [
     {
       name: "send_message",
@@ -6691,30 +6694,34 @@
     {
       name: "make_image",
       description: "Have Muse make a picture from a description, and get the picture back.",
-      inputSchema: { type: "object", properties: { prompt: prompt("What the picture shows"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+      inputSchema: { type: "object", properties: { prompt: prompt("What the picture shows"), aspect_ratio: shape(["1:1", "4:5", "9:16", "16:9"]), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
       outputSchema: resultSchema(["image"]),
-      annotations: WRITE
+      annotations: WRITE,
+      _meta: mark("image.generate")
     },
     {
       name: "make_video",
-      description: "Have Muse make a short video from a description, and get the video back (or an after_seq to fetch it later).",
-      inputSchema: { type: "object", properties: { prompt: prompt("What happens in the video"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
+      description: "Have Muse make a short video from a description, and get the video back (or a job_id to fetch it later).",
+      inputSchema: { type: "object", properties: { prompt: prompt("What happens in the video"), duration_s: seconds, aspect_ratio: shape(["9:16", "16:9"]), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
       outputSchema: resultSchema(["video"]),
-      annotations: WRITE
+      annotations: WRITE,
+      _meta: mark("video.generate")
     },
     {
       name: "edit_image",
       description: "Send ONE picture (PNG, JPEG, WebP, GIF or HEIC, from the phone or already in Muse) and have Muse make a new picture from it, changed as you describe. The original stays. Give image or image_id.",
       inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("How to change it"), session_id: chatId, wait_seconds: waitSec }, required: ["prompt"] },
       outputSchema: resultSchema(["image"]),
-      annotations: WRITE
+      annotations: WRITE,
+      _meta: mark("image.edit")
     },
     {
       name: "animate_image",
       description: "Send ONE picture (from the phone or already in Muse) and have Muse make a short video from it, moving as you describe. Give image or image_id.",
-      inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("What should move or happen"), session_id: chatId, wait_seconds: waitSec } },
+      inputSchema: { type: "object", properties: { image: upload("The picture"), image_id: source("picture", "image_id"), filename: fileName, prompt: prompt("What should move or happen"), duration_s: seconds, session_id: chatId, wait_seconds: waitSec } },
       outputSchema: resultSchema(["video"]),
-      annotations: WRITE
+      annotations: WRITE,
+      _meta: mark("video.animate")
     },
     {
       name: "image_from_video",
@@ -6958,12 +6965,15 @@
     const evs = (await history(gw, sessionId, limit2)).filter((e) => (e.seq ?? 0) > baseline);
     const reply = evs.find((e) => isReply(e, baseline));
     const files = [];
-    for (const e of evs) for (const f of eventFiles(e)) if (!files.some((x) => x.path === f.path)) files.push(f);
+    for (const e of evs) if (e.event_name !== "message.user") {
+      for (const f of eventFiles(e)) if (!files.some((x) => x.path === f.path)) files.push(f);
+    }
     return { reply: reply ? messageRow(reply) : null, files, lastSeq: Math.max(baseline, ...evs.map((e) => e.seq ?? 0)) };
   }
-  async function waitFor(gw, { sessionId, baseline, waitMs: waitMs2, wantFiles, progress }) {
+  async function waitFor(gw, { sessionId, baseline, waitMs: waitMs2, wantFiles, made, progress }) {
     const start = Date.now();
     const deadline = start + waitMs2;
+    const enough = (files) => files.some((f) => !made || mediaKind(f) === made);
     let state = { reply: null, files: [], lastSeq: baseline };
     let quietSince = Date.now(), lastProgress = start;
     while (Date.now() < deadline) {
@@ -6974,7 +6984,7 @@
       } catch (e) {
         if (!(e instanceof GatewayError || e instanceof TimeoutError)) throw e;
       }
-      const done = wantFiles ? state.files.length > 0 && Date.now() - quietSince >= TIMING.settle : state.reply !== null;
+      const done = wantFiles ? enough(state.files) && Date.now() - quietSince >= TIMING.settle : state.reply !== null;
       if (done) return { ...state, finished: true };
       if (Date.now() - lastProgress >= TIMING.progressEvery) {
         lastProgress = Date.now();
@@ -6982,7 +6992,7 @@
       }
       await sleep2(Math.min(TIMING.poll, Math.max(0, deadline - Date.now())));
     }
-    return { ...state, finished: wantFiles ? state.files.length > 0 : state.reply !== null };
+    return { ...state, finished: wantFiles ? enough(state.files) : state.reply !== null };
   }
   var SMALL_BYTES = 3 * 1024 * 1024;
   var HANDOFF = /* @__PURE__ */ new Set([
@@ -7109,10 +7119,10 @@
       return last;
     }
   }
-  function kindWord(f) {
-    const t = f.mime || sniffMime(new Uint8Array(0), f.path.split("?")[0], void 0);
-    return t.startsWith("image/") ? "picture" : t.startsWith("video/") ? "video" : t.startsWith("audio/") ? "sound" : "file";
+  function mediaKind(f) {
+    return (f.mime || sniffMime(new Uint8Array(0), f.path.split("?")[0], void 0)).split("/")[0];
   }
+  var kindWord = (f) => ({ image: "picture", video: "video", audio: "sound" })[mediaKind(f)] ?? "file";
   function skippedNote(skipped) {
     if (!skipped.length) return void 0;
     return skipped.map((s) => s.reason === "too_big" ? `The ${s.kind} is ${s.bytes ? `${(s.bytes / 1048576).toFixed(1)} MB, ` : ""}more than Batiyao can bring in here; open it in the Muse app or at muse.ai, where it's in your chat and files.` : `The ${s.kind} couldn't be fetched from Muse just now; open it in the Muse app or at muse.ai, or try get_reply again.`).join(" ");
@@ -7415,22 +7425,19 @@
     return args[`${kind}_id`] || args[`${kind}_path`] || (kind === "file" ? args.image_id || args.video_id : void 0) || void 0;
   }
   function withIds(summary, files) {
-    const kindOf = (f) => {
-      const t = f.mime || sniffMime(new Uint8Array(0), f.path.split("?")[0], void 0);
-      return t.startsWith("image/") ? "image" : t.startsWith("video/") ? "video" : null;
-    };
     for (const f of files) {
-      const k = kindOf(f);
+      const k = ["image", "video"].find((x) => x === mediaKind(f));
       if (k) f[`${k}_id`] = f.path;
       if (k && !summary[`${k}_id`]) summary[`${k}_id`] = f.path;
     }
     return summary;
   }
-  async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = [] }) {
+  async function converse(gw, args, ctx, { text, made, dflt, attachments = [] }) {
+    const wantFiles = Boolean(made);
     const sessionId = args.session_id || void 0;
     const baseline = await sendText(gw, { text, sessionId, replyTo: args.reply_to_message_id, nodeId: await ctx.nodeId(), attachments });
     ctx.progress?.("Sent to Muse");
-    const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt, wantFiles), wantFiles, progress: ctx.progress });
+    const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt, wantFiles), wantFiles, made, progress: ctx.progress });
     const summary = drop({
       status: got.finished ? "done" : "working",
       job_id: jobId(sessionId, baseline),
@@ -7442,14 +7449,20 @@
       note: got.finished ? void 0 : `Muse is still working on it. Call get_reply with job_id ${jobId(sessionId, baseline)} in a minute.`
     });
     withIds(summary, got.files);
-    if (!wantFiles || !got.files.length) return summary;
-    const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls, deadline: ctx.deadline, progress: ctx.progress });
+    const results = got.files.filter((f) => mediaKind(f) === made);
+    if (!results.length) return summary;
+    const chosen = results[results.length - 1];
+    summary[`${made}_id`] = chosen.path;
+    if (results.length > 1) summary.note = `Muse made ${results.length}; this is the newest. Call get_reply with job_id ${summary.job_id} for all of them.`;
+    const { content, skipped, note: skipNote } = await filesAsContent(gw, [chosen], { appFiles: ctx.files, longCall: ctx.longCalls, deadline: ctx.deadline, progress: ctx.progress });
     if (skipped.length) {
       summary.not_attached = skipped;
       summary.note = [summary.note, skipNote].filter(Boolean).join(" ");
     }
     return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...skipNote ? [{ type: "text", text: skipNote }] : [], ...content], $structured: summary };
   }
+  var shapeOf = (args) => /^\d+:\d+$/.test(args.aspect_ratio ?? "") ? `, ${args.aspect_ratio} shape` : "";
+  var lengthOf = (args) => Number.isInteger(args.duration_s) ? `, ${args.duration_s} seconds long` : "";
   var ACTIONS = { pin: "pin", unpin: "unpin", archive: "archive", unarchive: "unarchive" };
   Object.assign(HANDLERS, {
     async get_reply(gw, args, ctx = {}) {
@@ -7476,29 +7489,28 @@
     },
     send_message: async (gw, args, ctx) => converse(gw, args, ctx, {
       text: need(args, "text", "message"),
-      wantFiles: false,
       dflt: TEXT_WAIT_S,
       attachments: args.file || idOf(args, "file") ? [attachment({ data: args.file, path: idOf(args, "file"), filename: args.filename, mimeType: args.mime_type }, "any", "file")] : []
     }),
-    write_text: async (gw, args, ctx) => converse(gw, args, ctx, { text: need(args, "prompt", "text to write"), wantFiles: false, dflt: TEXT_WAIT_S }),
-    make_image: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make an image: ${need(args, "prompt", "picture")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
-    make_video: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make a video: ${need(args, "prompt", "video")}`, wantFiles: true, dflt: MEDIA_WAIT_S }),
+    write_text: async (gw, args, ctx) => converse(gw, args, ctx, { text: need(args, "prompt", "text to write"), dflt: TEXT_WAIT_S }),
+    make_image: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make one image (PNG or JPEG${shapeOf(args)}): ${need(args, "prompt", "picture")}`, made: "image", dflt: MEDIA_WAIT_S }),
+    make_video: async (gw, args, ctx) => converse(gw, args, ctx, { text: `Make one video (MP4${lengthOf(args)}${shapeOf(args)}): ${need(args, "prompt", "video")}`, made: "video", dflt: MEDIA_WAIT_S }),
     edit_image: async (gw, args, ctx) => converse(gw, args, ctx, {
       attachments: [attachment({ data: args.image, path: idOf(args, "image"), filename: args.filename }, "image", "image")],
-      text: `Make a new image from this image, changed like this: ${need(args, "prompt", "change")}`,
-      wantFiles: true,
+      text: `Make one new image (PNG or JPEG) from this image, changed like this: ${need(args, "prompt", "change")}`,
+      made: "image",
       dflt: MEDIA_WAIT_S
     }),
     animate_image: async (gw, args, ctx) => converse(gw, args, ctx, {
       attachments: [attachment({ data: args.image, path: idOf(args, "image"), filename: args.filename }, "image", "image")],
-      text: `Make a short video from this image${args.prompt ? `: ${args.prompt}` : "."}`,
-      wantFiles: true,
+      text: `Make one short video (MP4${lengthOf(args)}) from this image, opening on the image itself${args.prompt ? `: ${args.prompt}` : "."}`,
+      made: "video",
       dflt: MEDIA_WAIT_S
     }),
     image_from_video: async (gw, args, ctx) => converse(gw, args, ctx, {
       attachments: [attachment({ data: args.video, path: idOf(args, "video"), filename: args.filename }, "video", "video")],
-      text: `Make an image from this video${args.prompt ? `: ${args.prompt}` : ", using its best moment."}`,
-      wantFiles: true,
+      text: `Make one image from this video${args.prompt ? `: ${args.prompt}` : ", using its best moment."}`,
+      made: "image",
       dflt: MEDIA_WAIT_S
     }),
     async start_chat(gw, args) {
@@ -7578,7 +7590,7 @@
   });
 
   // src/plugin.js
-  var SERVER_INFO = { name: "muse-agent", version: "0.5.0" };
+  var SERVER_INFO = { name: "muse-agent", version: "0.6.0" };
   var log = (msg) => console.log(msg);
   function savedSession(pasted) {
     const of = Array.from(sha256(new TextEncoder().encode(String(pasted ?? ""))), (b) => b.toString(16).padStart(2, "0")).join("");
