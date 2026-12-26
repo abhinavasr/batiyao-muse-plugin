@@ -191,7 +191,7 @@ export const HANDLERS = {
 
   async get_file(gw, args, ctx = {}) {
     const path = need(args, "path", "file");
-    const { content, skipped, note } = await filesAsContent(gw, [{ path }], { budget: MAX_FILE_BYTES, appFiles: ctx.files, longCall: ctx.longCalls });
+    const { content, skipped, note } = await filesAsContent(gw, [{ path }], { budget: MAX_FILE_BYTES, appFiles: ctx.files, longCall: ctx.longCalls, deadline: ctx.deadline, progress: ctx.progress });
     if (skipped.length) throw new UserError(note);
     const name = decodeURIComponent(path.split("?")[0].split("/").pop() || "file");
     return { $content: [{ type: "text", text: name }, ...content] };
@@ -202,13 +202,17 @@ export const HANDLERS = {
 
 // -- tools that change something ------------------------------------------
 
-const TEXT_WAIT_S = 120, MEDIA_WAIT_S = 280, SHORT_WAIT_S = 50;
+const TEXT_WAIT_S = 120, MEDIA_WAIT_S = 220, SHORT_WAIT_S = 50;
 
 // Without a progress token a call has 60 s; with one, progress keeps it
 // alive up to 300 s, so the longer waits are only used then.
-function waitMs(args, ctx, dflt) {
-  const asked = Number.isInteger(args.wait_seconds) ? Math.max(5, Math.min(280, args.wait_seconds)) : dflt;
-  return 1000 * (ctx.longCalls ? asked : Math.min(asked, SHORT_WAIT_S));
+function waitMs(args, ctx, dflt, wantFiles) {
+  const asked = Number.isInteger(args.wait_seconds) ? Math.max(5, Math.min(220, args.wait_seconds)) : dflt;
+  const wanted = 1000 * (ctx.longCalls ? asked : Math.min(asked, SHORT_WAIT_S));
+  if (!ctx.deadline) return wanted;
+  // Leave time to bring the files over before the call has to end.
+  const reserve = !wantFiles ? 2_000 : ctx.longCalls ? 60_000 : 12_000;
+  return Math.max(0, Math.min(wanted, ctx.deadline - Date.now() - reserve));
 }
 
 // A job is "<after_seq>" in the main chat or "<session_id>:<after_seq>".
@@ -246,8 +250,8 @@ function withIds(summary, files) {
 async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = [] }) {
   const sessionId = args.session_id || undefined;
   const baseline = await sendText(gw, { text, sessionId, replyTo: args.reply_to_message_id, nodeId: await ctx.nodeId(), attachments });
-  ctx.progress?.("Sent to Muse", 0);
-  const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt), wantFiles, progress: ctx.progress });
+  ctx.progress?.("Sent to Muse");
+  const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt, wantFiles), wantFiles, progress: ctx.progress });
   const summary = drop({
     status: got.finished ? "done" : "working",
     job_id: jobId(sessionId, baseline),
@@ -261,7 +265,7 @@ async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = []
   });
   withIds(summary, got.files);
   if (!wantFiles || !got.files.length) return summary;
-  const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls });
+  const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls, deadline: ctx.deadline, progress: ctx.progress });
   if (skipped.length) { summary.not_attached = skipped; summary.note = [summary.note, skipNote].filter(Boolean).join(" "); }
   return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...(skipNote ? [{ type: "text", text: skipNote }] : []), ...content], $structured: summary };
 }
@@ -282,7 +286,7 @@ Object.assign(HANDLERS, {
     });
     withIds(summary, got.files);
     if (args.include_files === false || !got.files.length) return summary;
-    const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls });
+    const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls, deadline: ctx.deadline, progress: ctx.progress });
     if (skipped.length) { summary.not_attached = skipped; summary.note = [summary.note, skipNote].filter(Boolean).join(" "); }
     return { $content: [{ type: "text", text: JSON.stringify(summary, null, 1) }, ...(skipNote ? [{ type: "text", text: skipNote }] : []), ...content], $structured: summary };
   },

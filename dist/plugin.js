@@ -1,4 +1,8 @@
 (() => {
+  var __defProp = Object.defineProperty;
+  var __defNormalProp = (obj3, key, value) => key in obj3 ? __defProp(obj3, key, { enumerable: true, configurable: true, writable: true, value }) : obj3[key] = value;
+  var __publicField = (obj3, key, value) => __defNormalProp(obj3, typeof key !== "symbol" ? key + "" : key, value);
+
   // node_modules/@noble/hashes/_u64.js
   var fromNumH = (n) => n / 2 ** 32 | 0;
   var fromNumL = (n) => n >>> 0;
@@ -204,19 +208,19 @@
 
   // node_modules/@noble/hashes/_md.js
   var HashMD = class {
-    blockLen;
-    outputLen;
-    canXOF = false;
-    padOffset;
-    isLE;
-    // For partial updates less than block size
-    buffer;
-    view;
-    finished = false;
-    length = 0;
-    pos = 0;
-    destroyed = false;
     constructor(blockLen, outputLen, padOffset, isLE2) {
+      __publicField(this, "blockLen");
+      __publicField(this, "outputLen");
+      __publicField(this, "canXOF", false);
+      __publicField(this, "padOffset");
+      __publicField(this, "isLE");
+      // For partial updates less than block size
+      __publicField(this, "buffer");
+      __publicField(this, "view");
+      __publicField(this, "finished", false);
+      __publicField(this, "length", 0);
+      __publicField(this, "pos", 0);
+      __publicField(this, "destroyed", false);
       anumber(blockLen, "blockLen");
       anumber(outputLen, "outputLen");
       anumber(padOffset, "padOffset");
@@ -459,10 +463,10 @@
     return _wrapShortHash(stateful, 119, (input, len) => sha256HashOneShot(input, len, IV, outputLen));
   }
   var SHA2_32B = class extends HashMD {
-    // Chaining value in one Int32Array(8), updated in place by the shared sha256Compress().
-    S;
     constructor(outputLen, IV) {
       super(64, outputLen, 8, false);
+      // Chaining value in one Int32Array(8), updated in place by the shared sha256Compress().
+      __publicField(this, "S");
       const S = new Int32Array(8);
       S.set(IV);
       this.S = S;
@@ -471,7 +475,7 @@
       return this.S;
     }
     _cloneInto(to) {
-      (to ||= new this.constructor()).S.set(this.S);
+      (to || (to = new this.constructor())).S.set(this.S);
       return this._cloneIntoMeta(to);
     }
     process(view, offset) {
@@ -932,15 +936,15 @@
   }
   var FIELD_SQRT = /* @__PURE__ */ new WeakMap();
   var _Field = class {
-    ORDER;
-    BITS;
-    BYTES;
-    isLE;
-    ZERO = _0n2;
-    ONE = _1n2;
-    _lengths;
-    _mod;
     constructor(ORDER, opts = {}) {
+      __publicField(this, "ORDER");
+      __publicField(this, "BITS");
+      __publicField(this, "BYTES");
+      __publicField(this, "isLE");
+      __publicField(this, "ZERO", _0n2);
+      __publicField(this, "ONE", _1n2);
+      __publicField(this, "_lengths");
+      __publicField(this, "_mod");
       if (ORDER <= _1n2)
         throw new Error("invalid field: expected ORDER > 1, got " + ORDER);
       let _nbitLength = void 0;
@@ -1213,15 +1217,15 @@
     return acc;
   }
   var ScalarMultiplier = class {
-    Point;
-    BASE;
-    ZERO;
-    randomBytes;
-    wnafPrecomputes = /* @__PURE__ */ new WeakMap();
-    baseCanBeBlinded;
-    bits;
     // Parametrized with a given Point class (not individual point)
     constructor(Point, randomBytes3) {
+      __publicField(this, "Point");
+      __publicField(this, "BASE");
+      __publicField(this, "ZERO");
+      __publicField(this, "randomBytes");
+      __publicField(this, "wnafPrecomputes", /* @__PURE__ */ new WeakMap());
+      __publicField(this, "baseCanBeBlinded");
+      __publicField(this, "bits");
       validatePointCons(Point);
       this.randomBytes = probeRandomBytes(randomBytes3, BLIND_BYTES);
       this.Point = Point;
@@ -1530,16 +1534,12 @@
       if (!(other instanceof Point))
         throw new Error("EdwardsPoint expected");
     }
-    class Point {
-      static BASE = new Point(CURVE.Gx, CURVE.Gy, Fp.ONE, Fp.mul(CURVE.Gx, CURVE.Gy));
-      static ZERO = new Point(Fp.ZERO, Fp.ONE, Fp.ONE, Fp.ZERO);
-      static Fp = Fp;
-      static Fn = Fn;
-      X;
-      Y;
-      Z;
-      T;
+    const _Point = class _Point {
       constructor(X, Y, Z, T) {
+        __publicField(this, "X");
+        __publicField(this, "Y");
+        __publicField(this, "Z");
+        __publicField(this, "T");
         this.X = acoord("x", X);
         this.Y = acoord("y", Y);
         this.Z = acoord("z", Z, true);
@@ -1555,12 +1555,12 @@
        * Use `.assertValidity()` on adversarial inputs.
        */
       static fromAffine(p) {
-        if (p instanceof Point)
+        if (p instanceof _Point)
           throw new Error("extended point not allowed");
         const { x, y } = p || {};
         acoord("x", x);
         acoord("y", y);
-        return new Point(x, y, Fp.ONE, Fp.mul(x, y));
+        return new _Point(x, y, Fp.ONE, Fp.mul(x, y));
       }
       // Uses algo from RFC8032 5.1.3.
       static fromBytes(bytes, zip215 = false) {
@@ -1586,10 +1586,10 @@
           throw new RangeError("bad point: x=0 and x_0=1");
         if (isLastByteOdd !== isXOdd)
           x = Fp.neg(x);
-        return Point.fromAffine({ x, y: zip215 ? Fp.create(y) : y });
+        return _Point.fromAffine({ x, y: zip215 ? Fp.create(y) : y });
       }
       static fromHex(hex, zip215 = false) {
-        return Point.fromBytes(hexToBytes2(hex), zip215);
+        return _Point.fromBytes(hexToBytes2(hex), zip215);
       }
       get x() {
         return this.toAffine().x;
@@ -1637,10 +1637,10 @@
         return Fp.eql(X1Z2, X2Z1) && Fp.eql(Y1Z2, Y2Z1);
       }
       is0() {
-        return this.equals(Point.ZERO);
+        return this.equals(_Point.ZERO);
       }
       negate() {
-        return new Point(Fp.neg(this.X), this.Y, this.Z, Fp.neg(this.T));
+        return new _Point(Fp.neg(this.X), this.Y, this.Z, Fp.neg(this.T));
       }
       // Fast algo for doubling Extended Point.
       // https://hyperelliptic.org/EFD/g1p/auto-twisted-extended.html#doubling-dbl-2008-hwcd
@@ -1660,7 +1660,7 @@
         const Y3 = Fp.mul(G, H);
         const T3 = Fp.mul(E, H);
         const Z3 = Fp.mul(F, G);
-        return new Point(X3, Y3, Z3, T3);
+        return new _Point(X3, Y3, Z3, T3);
       }
       // Fast algo for adding 2 Extended Points.
       // https://hyperelliptic.org/EFD/g1p/auto-twisted-extended.html#addition-add-2008-hwcd
@@ -1682,7 +1682,7 @@
         const Y3 = Fp.mul(G, H);
         const T3 = Fp.mul(E, H);
         const Z3 = Fp.mul(F, G);
-        return new Point(X3, Y3, Z3, T3);
+        return new _Point(X3, Y3, Z3, T3);
       }
       subtract(other) {
         aedpoint(other);
@@ -1704,7 +1704,7 @@
         if (!Fn.isValid(scalar))
           throw new RangeError("invalid scalar: expected 0 <= sc < curve.n");
         if (scalar === _0n4)
-          return Point.ZERO;
+          return _Point.ZERO;
         if (this.is0() || scalar === _1n4)
           return this;
         return wnaf.mulUnsafe(this, scalar, normalize);
@@ -1764,7 +1764,12 @@
       toString() {
         return `<Point ${this.is0() ? "ZERO" : this.toHex()}>`;
       }
-    }
+    };
+    __publicField(_Point, "BASE", new _Point(CURVE.Gx, CURVE.Gy, Fp.ONE, Fp.mul(CURVE.Gx, CURVE.Gy)));
+    __publicField(_Point, "ZERO", new _Point(Fp.ZERO, Fp.ONE, Fp.ONE, Fp.ZERO));
+    __publicField(_Point, "Fp", Fp);
+    __publicField(_Point, "Fn", Fn);
+    let Point = _Point;
     const normalize = (points) => normalizeZ(Point, points);
     const wnaf = new ScalarMultiplier(Point, randomBytes3);
     if (wnaf.bits >= 6)
@@ -2861,14 +2866,14 @@
 
   // node_modules/@noble/hashes/hmac.js
   var _HMAC = class {
-    oHash;
-    iHash;
-    blockLen;
-    outputLen;
-    canXOF = false;
-    finished = false;
-    destroyed = false;
     constructor(hash, key) {
+      __publicField(this, "oHash");
+      __publicField(this, "iHash");
+      __publicField(this, "blockLen");
+      __publicField(this, "outputLen");
+      __publicField(this, "canXOF", false);
+      __publicField(this, "finished", false);
+      __publicField(this, "destroyed", false);
       ahash(hash);
       abytes(key, void 0, "key");
       this.iHash = hash.create();
@@ -2929,7 +2934,7 @@
     }
     _cloneInto(to) {
       const existing = to;
-      to ||= Object.create(Object.getPrototypeOf(this), {});
+      to || (to = Object.create(Object.getPrototypeOf(this), {}));
       const { oHash, iHash, finished, destroyed, blockLen, outputLen, canXOF } = this;
       to = to;
       to.finished = finished;
@@ -6091,8 +6096,11 @@
   }
   var Gateway = class {
     constructor({ cookie, fetch: fetchFn = globalThis.fetch, WebSocket: WS = globalThis.WebSocket, log: log2 = () => {
-    } }) {
-      this.cookie = parseCookieSetting(cookie);
+    }, saved = null }) {
+      this.pasted = parseCookieSetting(cookie);
+      this.cookie = this.pasted;
+      this.saved = saved;
+      this.restored = false;
       this.fetch = fetchFn;
       this.WS = WS;
       this.log = log2;
@@ -6116,7 +6124,9 @@
       return h;
     }
     // Keeps a rotated session: a cookie muse.ai sets replaces the old value.
-    rememberCookies(res) {
+    // Saved too, since the app may start the plugin afresh before any call.
+    async rememberCookies(res) {
+      if (res.status >= 400) return;
       const list = res.headers.getSetCookie?.() ?? [];
       if (!list.length) return;
       const jar = new Map(this.cookie.split(";").map((c) => c.trim()).filter(Boolean).map((c) => [c.split("=")[0], c]));
@@ -6126,7 +6136,10 @@
         if (pair.slice(name.length + 1) === "" || /max-age=0/i.test(c)) continue;
         jar.set(name, pair);
       }
-      this.cookie = [...jar.values()].join("; ");
+      const next = [...jar.values()].join("; ");
+      if (next === this.cookie) return;
+      this.cookie = next;
+      await this.saved?.save(next);
     }
     async muse(path, { method = "POST", body, accessToken } = {}) {
       let res;
@@ -6139,7 +6152,7 @@
       } catch {
         throw new GatewayError(-1, "Couldn't reach muse.ai. Check the connection and try again.");
       }
-      this.rememberCookies(res);
+      await this.rememberCookies(res);
       const text = await res.text();
       let json = null;
       try {
@@ -6149,7 +6162,16 @@
       return { status: res.status, json, text };
     }
     async signIn() {
-      const session = await this.muse("/api/session", { method: "GET" });
+      if (!this.restored) {
+        this.restored = true;
+        this.cookie = await this.saved?.load() || this.pasted;
+      }
+      let session = await this.muse("/api/session", { method: "GET" });
+      if ((session.status === 401 || session.status === 403) && this.cookie !== this.pasted) {
+        this.cookie = this.pasted;
+        await this.saved?.clear();
+        session = await this.muse("/api/session", { method: "GET" });
+      }
       if (session.status === 401 || session.status === 403) throw new AuthError(
         "muse.ai didn't accept your session cookie. Sign in at muse.ai, copy a fresh hatch_sess cookie, and paste it into this plugin's settings."
       );
@@ -6263,7 +6285,8 @@
     // -- requests ------------------------------------------------------------
     // untilHeaders: answer as soon as the response starts (a 2xx status), for
     // streams such as chat.stream whose body only echoes what was sent.
-    // sink(chunk): a 2xx body goes to it piece by piece instead of being kept
+    // sink(chunk): a 2xx body goes to it piece by piece instead of being kept;
+    // if it throws, the connection is closed so nothing more is received.
     // (the answer is then empty). longCall: a tools/call kept alive by
     // progress, so the request may take up to LONG_TIMEOUT_MS.
     async request(method, { pathParams, body, query, timeoutMs, untilHeaders = false, sink, longCall = false } = {}) {
@@ -6389,6 +6412,9 @@
               sink(chunk);
             } catch (e) {
               sinkError = e;
+              finish();
+              this.open = false;
+              this.ws.close();
             }
           } else body.push(chunk);
         };
@@ -6634,7 +6660,7 @@
   var source = (kind, idName) => ({ type: "string", description: `A ${kind} already in Muse: the ${idName} a make_ tool, get_reply or read_chat_history returned (a sandbox://workspace/... address). Leave out when the person attached one.` });
   var upload = (what) => ({ type: "string", contentEncoding: "base64", description: `${what} from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name.` });
   var fileName = { type: "string", description: `The file's name, e.g. "beach.jpg" (optional)` };
-  var waitSec = { type: "integer", minimum: 5, maximum: 280, description: "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)" };
+  var waitSec = { type: "integer", minimum: 5, maximum: 220, description: "How long to wait for Muse, in seconds (default 120 for text, 220 for pictures and video)" };
   var WRITE_DEFS = [
     {
       name: "send_message",
@@ -6952,7 +6978,7 @@
       if (done) return { ...state, finished: true };
       if (Date.now() - lastProgress >= TIMING.progressEvery) {
         lastProgress = Date.now();
-        progress?.(state.reply ? "Muse answered; waiting for the files" : "Waiting for Muse", Math.round((Date.now() - start) / 1e3));
+        progress?.(state.reply ? "Muse answered; waiting for the files" : "Waiting for Muse");
       }
       await sleep2(Math.min(TIMING.poll, Math.max(0, deadline - Date.now())));
     }
@@ -6975,90 +7001,112 @@
     "application/pdf",
     "text/plain"
   ]);
-  var HANDOFF_FILE_MAX = 100 * 1024 * 1024;
-  var HANDOFF_CALL_MAX = 200 * 1024 * 1024;
-  var HANDOFF_COUNT_MAX = 10;
-  async function filesAsContent(gw, files, { budget = MAX_INLINE_BYTES, appFiles = null, longCall = false } = {}) {
+  var HANDOFF_CALL_FILES = 10;
+  var RECEIVE_MAX = 46 * 1024 * 1024;
+  var TooBig = class extends Error {
+  };
+  async function filesAsContent(gw, files, { budget = MAX_INLINE_BYTES, appFiles = null, longCall = false, deadline = 0, progress } = {}) {
     const content = [], skipped = [];
-    let handed = 0, handedBytes = 0;
+    let handed = 0, left = RECEIVE_MAX;
     const skip = (f, reason, bytes) => skipped.push({ path: f.path, kind: kindWord(f), reason, ...bytes ? { bytes } : {} });
+    const fetchFile = async (path, max, onChunk) => {
+      const timeout = Math.min(longCall ? 24e4 : 5e4, deadline ? deadline - Date.now() : Infinity);
+      if (timeout < 1e3) throw new TimeoutError("No time left to fetch the file.");
+      let got = 0;
+      await gw.downloadFile(path, timeout, { longCall, sink: (chunk) => {
+        got += chunk.length;
+        left -= chunk.length;
+        if (got > max) throw new TooBig();
+        onChunk(chunk);
+      } });
+    };
     for (const f of files) {
-      const name = decodeURIComponent(f.path.split("?")[0].split("/").pop() || "file");
+      const name = nameOf(f.path);
       const guess = sniffMime(new Uint8Array(0), name, f.mime);
       const smallKind = guess.startsWith("image/") || guess.startsWith("audio/");
-      const canHand = appFiles && HANDOFF.has(guess) && handed < HANDOFF_COUNT_MAX && !(f.bytes > HANDOFF_FILE_MAX) && !(f.bytes && handedBytes + f.bytes > HANDOFF_CALL_MAX);
-      if (canHand && !(smallKind && f.bytes && f.bytes <= SMALL_BYTES)) {
-        const got = await handOver(gw, appFiles, f.path, guess, name, longCall);
-        if (got.uri) {
-          handed++;
-          handedBytes += got.bytes;
-          content.push({ type: "resource_link", uri: got.uri, mimeType: guess, name });
-          continue;
-        }
-        if (got.bytes === void 0) {
-          skip(f, "unavailable");
-          continue;
-        }
-      }
-      if (f.bytes && f.bytes > budget) {
+      if (f.bytes && f.bytes > left) {
         skip(f, "too_big", f.bytes);
         continue;
       }
-      let bytes;
-      try {
-        bytes = await gw.downloadFile(f.path);
-      } catch {
+      if (left <= 0) {
         skip(f, "unavailable");
         continue;
       }
-      if (bytes.length > budget) {
-        skip(f, "too_big", bytes.length);
-        continue;
+      progress?.(`Bringing the ${kindWord(f)} over from Muse`);
+      try {
+        if (appFiles && HANDOFF.has(guess) && handed < HANDOFF_CALL_FILES && !(smallKind && f.bytes && f.bytes <= SMALL_BYTES)) {
+          const link = await handOver(appFiles, name, f.mime, (onChunk) => fetchFile(f.path, left, onChunk));
+          if (link) {
+            handed++;
+            content.push(link);
+            continue;
+          }
+        }
+        const max = Math.min(budget, left);
+        if (f.bytes && f.bytes > max) {
+          skip(f, "too_big", f.bytes);
+          continue;
+        }
+        const parts = [];
+        await fetchFile(f.path, max, (c) => parts.push(c));
+        const bytes = concatBytes4(parts);
+        budget -= bytes.length;
+        const mimeType = sniffMime(bytes, name, f.mime);
+        const data = toBase64(bytes);
+        content.push(mimeType.startsWith("image/") ? { type: "image", data, mimeType } : mimeType.startsWith("audio/") ? { type: "audio", data, mimeType } : { type: "resource", resource: { uri: f.path, mimeType, blob: data } });
+      } catch (e) {
+        if (e instanceof TooBig) skip(f, "too_big", f.bytes);
+        else skip(f, "unavailable");
       }
-      budget -= bytes.length;
-      const mimeType = sniffMime(bytes, name, f.mime);
-      const data = toBase64(bytes);
-      content.push(mimeType.startsWith("image/") ? { type: "image", data, mimeType } : mimeType.startsWith("audio/") ? { type: "audio", data, mimeType } : { type: "resource", resource: { uri: f.path, mimeType, blob: data } });
     }
     return { content, skipped, note: skippedNote(skipped) };
   }
-  async function handOver(gw, appFiles, path, mimeType, name, longCall) {
-    let file;
-    try {
-      file = await appFiles.open({ mimeType, name });
-    } catch {
-      return { bytes: 0 };
-    }
-    let written = 0, writes = Promise.resolve(), refused = null;
-    const sink = (chunk) => {
-      const piece = chunk.slice();
-      written += piece.length;
-      writes = writes.then(() => refused ? void 0 : file.write(piece)).catch((e) => {
-        refused ??= e;
+  async function handOver(appFiles, name, mime, download) {
+    let opened = null, mimeType, writes = Promise.resolve(), refused = null;
+    const abort = async () => {
+      try {
+        await (await opened)?.abort();
+      } catch {
+      }
+    };
+    const onChunk = (chunk) => {
+      if (!opened) {
+        mimeType = sniffMime(chunk, name, mime);
+        opened = Promise.resolve(appFiles.open({ mimeType, name }));
+        opened.catch(() => {
+        });
+      }
+      writes = writes.then(async () => {
+        if (!refused) await (await opened).write(chunk.slice());
+      }).catch((e) => {
+        refused ?? (refused = e);
       });
     };
     try {
-      await gw.downloadFile(path, longCall ? 24e4 : 5e4, { sink, longCall });
+      await download(onChunk);
+    } catch (e) {
       await writes;
-    } catch {
-      await writes;
-      try {
-        await file.abort();
-      } catch {
-      }
-      return {};
+      await abort();
+      throw e;
     }
+    await writes;
+    if (!opened) return null;
     if (refused) {
-      try {
-        await file.abort();
-      } catch {
-      }
-      return { bytes: written };
+      await abort();
+      return null;
     }
     try {
-      return { uri: await file.close(), bytes: written };
+      return { type: "resource_link", uri: await (await opened).close(), mimeType, name };
     } catch {
-      return { bytes: written };
+      return null;
+    }
+  }
+  function nameOf(path) {
+    const last = path.split("?")[0].split("/").pop() || "file";
+    try {
+      return decodeURIComponent(last);
+    } catch {
+      return last;
     }
   }
   function kindWord(f) {
@@ -7067,7 +7115,7 @@
   }
   function skippedNote(skipped) {
     if (!skipped.length) return void 0;
-    return skipped.map((s) => s.reason === "too_big" ? `The ${s.kind} is ${(s.bytes / 1048576).toFixed(1)} MB, more than Batiyao can bring in here; open it in the Muse app or at muse.ai, where it's in your chat and files.` : `The ${s.kind} couldn't be fetched from Muse just now; open it in the Muse app or at muse.ai, or try get_reply again.`).join(" ");
+    return skipped.map((s) => s.reason === "too_big" ? `The ${s.kind} is ${s.bytes ? `${(s.bytes / 1048576).toFixed(1)} MB, ` : ""}more than Batiyao can bring in here; open it in the Muse app or at muse.ai, where it's in your chat and files.` : `The ${s.kind} couldn't be fetched from Muse just now; open it in the Muse app or at muse.ai, or try get_reply again.`).join(" ");
   }
   var MAX_ATTACH_BYTES = 10 * 1024 * 1024 - 1;
   var WORD = { image: "picture", video: "video", any: "file" };
@@ -7338,18 +7386,21 @@
     },
     async get_file(gw, args, ctx = {}) {
       const path = need(args, "path", "file");
-      const { content, skipped, note } = await filesAsContent(gw, [{ path }], { budget: MAX_FILE_BYTES, appFiles: ctx.files, longCall: ctx.longCalls });
+      const { content, skipped, note } = await filesAsContent(gw, [{ path }], { budget: MAX_FILE_BYTES, appFiles: ctx.files, longCall: ctx.longCalls, deadline: ctx.deadline, progress: ctx.progress });
       if (skipped.length) throw new UserError(note);
       const name = decodeURIComponent(path.split("?")[0].split("/").pop() || "file");
       return { $content: [{ type: "text", text: name }, ...content] };
     }
   };
   var TEXT_WAIT_S = 120;
-  var MEDIA_WAIT_S = 280;
+  var MEDIA_WAIT_S = 220;
   var SHORT_WAIT_S = 50;
-  function waitMs(args, ctx, dflt) {
-    const asked = Number.isInteger(args.wait_seconds) ? Math.max(5, Math.min(280, args.wait_seconds)) : dflt;
-    return 1e3 * (ctx.longCalls ? asked : Math.min(asked, SHORT_WAIT_S));
+  function waitMs(args, ctx, dflt, wantFiles) {
+    const asked = Number.isInteger(args.wait_seconds) ? Math.max(5, Math.min(220, args.wait_seconds)) : dflt;
+    const wanted = 1e3 * (ctx.longCalls ? asked : Math.min(asked, SHORT_WAIT_S));
+    if (!ctx.deadline) return wanted;
+    const reserve = !wantFiles ? 2e3 : ctx.longCalls ? 6e4 : 12e3;
+    return Math.max(0, Math.min(wanted, ctx.deadline - Date.now() - reserve));
   }
   var jobId = (sessionId, seq) => sessionId ? `${sessionId}:${seq}` : String(seq);
   function parseJob(args) {
@@ -7378,8 +7429,8 @@
   async function converse(gw, args, ctx, { text, wantFiles, dflt, attachments = [] }) {
     const sessionId = args.session_id || void 0;
     const baseline = await sendText(gw, { text, sessionId, replyTo: args.reply_to_message_id, nodeId: await ctx.nodeId(), attachments });
-    ctx.progress?.("Sent to Muse", 0);
-    const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt), wantFiles, progress: ctx.progress });
+    ctx.progress?.("Sent to Muse");
+    const got = await waitFor(gw, { sessionId, baseline, waitMs: waitMs(args, ctx, dflt, wantFiles), wantFiles, progress: ctx.progress });
     const summary = drop({
       status: got.finished ? "done" : "working",
       job_id: jobId(sessionId, baseline),
@@ -7392,7 +7443,7 @@
     });
     withIds(summary, got.files);
     if (!wantFiles || !got.files.length) return summary;
-    const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls });
+    const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls, deadline: ctx.deadline, progress: ctx.progress });
     if (skipped.length) {
       summary.not_attached = skipped;
       summary.note = [summary.note, skipNote].filter(Boolean).join(" ");
@@ -7416,7 +7467,7 @@
       });
       withIds(summary, got.files);
       if (args.include_files === false || !got.files.length) return summary;
-      const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls });
+      const { content, skipped, note: skipNote } = await filesAsContent(gw, got.files, { appFiles: ctx.files, longCall: ctx.longCalls, deadline: ctx.deadline, progress: ctx.progress });
       if (skipped.length) {
         summary.not_attached = skipped;
         summary.note = [summary.note, skipNote].filter(Boolean).join(" ");
@@ -7527,21 +7578,47 @@
   });
 
   // src/plugin.js
-  var SERVER_INFO = { name: "muse-agent", version: "0.4.0" };
+  var SERVER_INFO = { name: "muse-agent", version: "0.5.0" };
   var log = (msg) => console.log(msg);
+  function savedSession(pasted) {
+    const of = Array.from(sha256(new TextEncoder().encode(String(pasted ?? ""))), (b) => b.toString(16).padStart(2, "0")).join("");
+    const store = () => batiyao.plugin.storage;
+    return {
+      async load() {
+        try {
+          const s = JSON.parse(await store().get("session"));
+          return s?.of === of ? s.cookie : null;
+        } catch {
+          return null;
+        }
+      },
+      async save(cookie) {
+        try {
+          await store().set("session", JSON.stringify({ of, cookie }));
+        } catch {
+        }
+      },
+      async clear() {
+        try {
+          await store().delete("session");
+        } catch {
+        }
+      }
+    };
+  }
   var gateway = null;
   function gatewayFor(config) {
     const cookie = config?.session;
     if (!gateway || gateway.source !== cookie) {
       gateway?.close();
-      gateway = new Gateway({ cookie, log });
+      gateway = new Gateway({ cookie, log, saved: savedSession(cookie) });
       gateway.source = cookie;
     }
     return gateway;
   }
   var nodeIdPromise = null;
   function nodeId() {
-    nodeIdPromise ??= (async () => {
+    nodeIdPromise ?? (nodeIdPromise = (async () => {
       const fresh = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
       try {
         const store = batiyao.plugin.storage;
@@ -7551,27 +7628,46 @@
       } catch {
       }
       return fresh;
-    })();
+    })());
     return nodeIdPromise;
   }
-  function progressFor(token) {
-    if (token === void 0 || typeof batiyao.plugin.notify !== "function") return null;
-    return (message, progress) => {
+  var PROGRESS_EVERY_MS = 15e3;
+  var CALL_MS = 55e3;
+  var LONG_CALL_MS = 285e3;
+  function progressFor(token, started) {
+    if (token === void 0 || token === null || typeof batiyao.plugin.notify !== "function") return null;
+    let last = "Connecting to Muse";
+    const send = (message = last) => {
+      last = message;
       try {
-        batiyao.plugin.notify({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress, message } });
+        batiyao.plugin.notify({
+          jsonrpc: "2.0",
+          method: "notifications/progress",
+          params: { progressToken: token, progress: Math.round((Date.now() - started) / 100) / 10, message }
+        });
       } catch {
       }
     };
+    const timer = setInterval(() => send(), PROGRESS_EVERY_MS);
+    return { send, stop: () => clearInterval(timer) };
   }
   var textResult = (text, isError = false) => ({ content: [{ type: "text", text }], ...isError ? { isError: true } : {} });
   async function callTool(name, args, meta) {
     const handler = HANDLERS[name];
     if (!handler) return null;
+    const started = Date.now();
+    const progress = progressFor(meta?.progressToken, started);
     try {
       const gw = gatewayFor(batiyao.plugin.config);
-      const progress = progressFor(meta?.progressToken);
       const files = typeof batiyao.plugin.files?.open === "function" ? batiyao.plugin.files : null;
-      const ctx = { progress, longCalls: Boolean(progress), nodeId, files };
+      const ctx = {
+        progress: progress?.send,
+        longCalls: Boolean(progress),
+        nodeId,
+        files,
+        deadline: started + (progress ? LONG_CALL_MS : CALL_MS)
+        // answer before the app gives up
+      };
       const out = await handler(gw, args && typeof args === "object" ? args : {}, ctx);
       if (out?.$content) return { content: out.$content, ...out.$structured ? { structuredContent: out.$structured } : {} };
       return { content: [{ type: "text", text: JSON.stringify(out, null, 1) }], structuredContent: out };
@@ -7582,6 +7678,8 @@
       }
       log(`muse tool ${name} failed: ${e?.stack ?? e}`);
       return textResult(`Something went wrong talking to Muse: ${e?.message ?? e}`, true);
+    } finally {
+      progress?.stop();
     }
   }
   async function handle(message) {

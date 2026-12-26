@@ -2,7 +2,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Gateway } from "../src/gateway.js";
 import { UserError, HANDLERS } from "../src/tools.js";
-import { TIMING, isReply, filesAsContent } from "../src/chat.js";
+import { TIMING, isReply, filesAsContent, RECEIVE_MAX } from "../src/chat.js";
 import { fakeMuse } from "./fake-muse.js";
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7]);
@@ -314,4 +314,43 @@ test("make_video hands its video to the app through the tunnel", async () => {
   assert.ok(app.made[0].size > 0 && app.made[0].closed);
   assert.equal(out.$structured.video_id, "sandbox://workspace/out/clip.mp4");
   g.close();
+});
+
+test("a file past what one call may receive is stopped, and Muse still answers afterwards", async () => {
+  const { fake, streams } = chatFake();
+  const g = gwOf(fake);
+  let got = 0;
+  await assert.rejects(g.downloadFile("sandbox://workspace/out/clip.mp4", 5000, { sink: (c) => { got += c.length; throw new Error("enough"); } }), /enough/);
+  assert.ok(got > 0);
+  await HANDLERS.send_message(g, { text: "still there?" }, ctx());
+  assert.equal(streams.length, 1);
+  assert.equal(fake.log.sockets, 2, "reconnected");
+  g.close();
+
+  let sent = 0;
+  const gw = { async downloadFile(p, t, { sink }) { const c = new Uint8Array(1024 * 1024); for (;;) { sent += c.length; sink(c); } } };
+  const app = appFilesFake();
+  const out = await filesAsContent(gw, [{ path: "sandbox://workspace/huge.mp4", mime: "video/mp4" }], { appFiles: app });
+  assert.ok(sent <= RECEIVE_MAX + 1024 * 1024);
+  assert.equal(app.made[0].aborted, true);
+  assert.equal(out.skipped[0].reason, "too_big");
+  assert.match(out.note, /^The video is more than Batiyao can bring in/);
+});
+
+test("waiting leaves time to bring the files over before the call ends", async () => {
+  const { fake } = chatFake({ noReply: true, makesMedia: false });
+  const g = gwOf(fake);
+  const start = Date.now();
+  const out = await HANDLERS.make_image(g, { prompt: "x" }, ctx({ deadline: Date.now() + 60_500 }));
+  assert.ok(Date.now() - start < 5000);
+  assert.equal(out.status, "working");
+  g.close();
+});
+
+test("the kind given to the app is read from the bytes, not the name", async () => {
+  const jpeg = new Uint8Array(4_000_000); jpeg.set([0xff, 0xd8, 0xff]);
+  const app = appFilesFake();
+  const gw = { async downloadFile(p, t, { sink }) { sink(jpeg); } };
+  const out = await filesAsContent(gw, [{ path: "sandbox://workspace/a.png", bytes: jpeg.length }], { appFiles: app });
+  assert.equal(out.content[0].mimeType, "image/jpeg");
 });

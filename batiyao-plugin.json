@@ -2,7 +2,7 @@
   "batiyao_plugin": "1.3",
   "name": "muse-agent",
   "display_name": "Muse agent (unofficial)",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Your muse.ai agent in Batiyao: chat with Muse, have it write text and make images and videos (also from its own pictures and videos), and read or manage your chats, feed, goals, ideas, tasks and Muse Mail. Unofficial; signs in with your muse.ai cookie.",
   "author": {
     "name": "abhinavasr",
@@ -453,8 +453,8 @@
           "wait_seconds": {
             "type": "integer",
             "minimum": 5,
-            "maximum": 280,
-            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+            "maximum": 220,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 220 for pictures and video)"
           }
         },
         "required": [
@@ -538,8 +538,8 @@
           "wait_seconds": {
             "type": "integer",
             "minimum": 5,
-            "maximum": 280,
-            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+            "maximum": 220,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 220 for pictures and video)"
           }
         },
         "required": [
@@ -623,8 +623,8 @@
           "wait_seconds": {
             "type": "integer",
             "minimum": 5,
-            "maximum": 280,
-            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+            "maximum": 220,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 220 for pictures and video)"
           }
         },
         "required": [
@@ -712,8 +712,8 @@
           "wait_seconds": {
             "type": "integer",
             "minimum": 5,
-            "maximum": 280,
-            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+            "maximum": 220,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 220 for pictures and video)"
           }
         },
         "required": [
@@ -814,8 +814,8 @@
           "wait_seconds": {
             "type": "integer",
             "minimum": 5,
-            "maximum": 280,
-            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+            "maximum": 220,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 220 for pictures and video)"
           }
         },
         "required": [
@@ -916,8 +916,8 @@
           "wait_seconds": {
             "type": "integer",
             "minimum": 5,
-            "maximum": 280,
-            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+            "maximum": 220,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 220 for pictures and video)"
           }
         }
       },
@@ -1015,8 +1015,8 @@
           "wait_seconds": {
             "type": "integer",
             "minimum": 5,
-            "maximum": 280,
-            "description": "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)"
+            "maximum": 220,
+            "description": "How long to wait for Muse, in seconds (default 120 for text, 220 for pictures and video)"
           }
         }
       },

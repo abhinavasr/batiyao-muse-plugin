@@ -3,7 +3,7 @@
 // chat.history for a genuine reply (and, for media, for the files that
 // arrive as separate events after it). Polling is deliberate; see
 // muse-cli docs/PROTOCOL.md.
-import { GatewayError, TimeoutError, mediaPath } from "./gateway.js";
+import { GatewayError, TimeoutError, concatBytes, mediaPath } from "./gateway.js";
 import { UserError, eventFiles, fromBase64, messageRow, sniffMime, toBase64 } from "./format.js";
 
 // Media arrives ~20 s after the text, so a media wait ends only once the
@@ -78,16 +78,13 @@ export async function waitFor(gw, { sessionId, baseline, waitMs, wantFiles, prog
     if (done) return { ...state, finished: true };
     if (Date.now() - lastProgress >= TIMING.progressEvery) {
       lastProgress = Date.now();
-      progress?.(state.reply ? "Muse answered; waiting for the files" : "Waiting for Muse", Math.round((Date.now() - start) / 1000));
+      progress?.(state.reply ? "Muse answered; waiting for the files" : "Waiting for Muse");
     }
     await sleep(Math.min(TIMING.poll, Math.max(0, deadline - Date.now())));
   }
   return { ...state, finished: wantFiles ? state.files.length > 0 : state.reply !== null };
 }
 
-// Downloads files and turns them into MCP content: images and sounds as
-// such, anything else (video) as an embedded resource. Stays under the
-// answer limit; files that don't fit are listed by path instead.
 // Files Muse made, as answer content. Small pictures and sounds go inline
 // as image/audio content. Anything bigger is handed to the app (spec 1.3,
 // batiyao.plugin.files) piece by piece as it arrives from Muse, and the
@@ -96,63 +93,84 @@ export async function waitFor(gw, { sessionId, baseline, waitMs, wantFiles, prog
 const SMALL_BYTES = 3 * 1024 * 1024;
 const HANDOFF = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/quicktime", "video/webm",
   "audio/mpeg", "audio/mp4", "audio/aac", "audio/wav", "audio/ogg", "application/pdf", "text/plain"]);
-const HANDOFF_FILE_MAX = 100 * 1024 * 1024, HANDOFF_CALL_MAX = 200 * 1024 * 1024, HANDOFF_COUNT_MAX = 10;
+const HANDOFF_CALL_FILES = 10;
+// Everything comes over the WebSocket, and Batiyao closes it past
+// plugin_ws_receive_max_bytes_per_call (50 MB) in one tools/call: that, not
+// the 100 MB file limit, is what bounds a file. The rest is for the chat.
+export const RECEIVE_MAX = 46 * 1024 * 1024;
+class TooBig extends Error {}
 
-export async function filesAsContent(gw, files, { budget = MAX_INLINE_BYTES, appFiles = null, longCall = false } = {}) {
+export async function filesAsContent(gw, files, { budget = MAX_INLINE_BYTES, appFiles = null, longCall = false, deadline = 0, progress } = {}) {
   const content = [], skipped = [];
-  let handed = 0, handedBytes = 0;
+  let handed = 0, left = RECEIVE_MAX;
   const skip = (f, reason, bytes) => skipped.push({ path: f.path, kind: kindWord(f), reason, ...(bytes ? { bytes } : {}) });
+  // One file from Muse, at most `max` bytes, in pieces.
+  const fetchFile = async (path, max, onChunk) => {
+    const timeout = Math.min(longCall ? 240_000 : 50_000, deadline ? deadline - Date.now() : Infinity);
+    if (timeout < 1000) throw new TimeoutError("No time left to fetch the file.");
+    let got = 0;
+    await gw.downloadFile(path, timeout, { longCall, sink: (chunk) => {
+      got += chunk.length;
+      left -= chunk.length;
+      if (got > max) throw new TooBig();
+      onChunk(chunk);
+    } });
+  };
   for (const f of files) {
-    const name = decodeURIComponent(f.path.split("?")[0].split("/").pop() || "file");
+    const name = nameOf(f.path);
     const guess = sniffMime(new Uint8Array(0), name, f.mime);
     const smallKind = guess.startsWith("image/") || guess.startsWith("audio/");
-    const canHand = appFiles && HANDOFF.has(guess) && handed < HANDOFF_COUNT_MAX
-      && !(f.bytes > HANDOFF_FILE_MAX) && !(f.bytes && handedBytes + f.bytes > HANDOFF_CALL_MAX);
-    if (canHand && !(smallKind && f.bytes && f.bytes <= SMALL_BYTES)) {
-      const got = await handOver(gw, appFiles, f.path, guess, name, longCall);
-      if (got.uri) {
-        handed++; handedBytes += got.bytes;
-        content.push({ type: "resource_link", uri: got.uri, mimeType: guess, name });
-        continue;
+    if (f.bytes && f.bytes > left) { skip(f, "too_big", f.bytes); continue; }
+    if (left <= 0) { skip(f, "unavailable"); continue; }
+    progress?.(`Bringing the ${kindWord(f)} over from Muse`);
+    try {
+      if (appFiles && HANDOFF.has(guess) && handed < HANDOFF_CALL_FILES && !(smallKind && f.bytes && f.bytes <= SMALL_BYTES)) {
+        const link = await handOver(appFiles, name, f.mime, (onChunk) => fetchFile(f.path, left, onChunk));
+        if (link) { handed++; content.push(link); continue; }
+        // the app wouldn't take it: inline below, if it fits
       }
-      if (got.bytes === undefined) { skip(f, "unavailable"); continue; }
-      // refused by the app (a limit, or a kind it wouldn't take): fall back below
+      const max = Math.min(budget, left);
+      if (f.bytes && f.bytes > max) { skip(f, "too_big", f.bytes); continue; }
+      const parts = [];
+      await fetchFile(f.path, max, (c) => parts.push(c));
+      const bytes = concatBytes(parts);
+      budget -= bytes.length;
+      const mimeType = sniffMime(bytes, name, f.mime);
+      const data = toBase64(bytes);
+      content.push(mimeType.startsWith("image/") ? { type: "image", data, mimeType }
+        : mimeType.startsWith("audio/") ? { type: "audio", data, mimeType }
+        : { type: "resource", resource: { uri: f.path, mimeType, blob: data } });
+    } catch (e) {
+      if (e instanceof TooBig) skip(f, "too_big", f.bytes); else skip(f, "unavailable");
     }
-    if (f.bytes && f.bytes > budget) { skip(f, "too_big", f.bytes); continue; }
-    let bytes;
-    try { bytes = await gw.downloadFile(f.path); } catch { skip(f, "unavailable"); continue; }
-    if (bytes.length > budget) { skip(f, "too_big", bytes.length); continue; }
-    budget -= bytes.length;
-    const mimeType = sniffMime(bytes, name, f.mime);
-    const data = toBase64(bytes);
-    content.push(mimeType.startsWith("image/") ? { type: "image", data, mimeType }
-      : mimeType.startsWith("audio/") ? { type: "audio", data, mimeType }
-      : { type: "resource", resource: { uri: f.path, mimeType, blob: data } });
   }
   return { content, skipped, note: skippedNote(skipped) };
 }
 
-// Streams one file from Muse into a file the app keeps. { uri, bytes } when
-// handed over; { bytes } when the app refused it; {} when Muse didn't send it.
-async function handOver(gw, appFiles, path, mimeType, name, longCall) {
-  let file;
-  try { file = await appFiles.open({ mimeType, name }); } catch { return { bytes: 0 }; }
-  let written = 0, writes = Promise.resolve(), refused = null;
-  const sink = (chunk) => {
-    const piece = chunk.slice(); // the tunnel reuses nothing, but the app may keep it
-    written += piece.length;
-    writes = writes.then(() => (refused ? undefined : file.write(piece))).catch((e) => { refused ??= e; });
+// Streams one file into a file the app keeps, and returns the link to it, or
+// null when the app refused it. Throws what the download throws. The kind is
+// read from the first bytes, because the app checks them.
+async function handOver(appFiles, name, mime, download) {
+  let opened = null, mimeType, writes = Promise.resolve(), refused = null;
+  const abort = async () => { try { await (await opened)?.abort(); } catch { /* already gone */ } };
+  const onChunk = (chunk) => {
+    if (!opened) {
+      mimeType = sniffMime(chunk, name, mime);
+      opened = Promise.resolve(appFiles.open({ mimeType, name }));
+      opened.catch(() => {}); // seen by the first write
+    }
+    writes = writes.then(async () => { if (!refused) await (await opened).write(chunk.slice()); }).catch((e) => { refused ??= e; });
   };
-  try {
-    await gw.downloadFile(path, longCall ? 240_000 : 50_000, { sink, longCall });
-    await writes;
-  } catch {
-    await writes;
-    try { await file.abort(); } catch { /* already gone */ }
-    return {};
-  }
-  if (refused) { try { await file.abort(); } catch { /* already gone */ } return { bytes: written }; }
-  try { return { uri: await file.close(), bytes: written }; } catch { return { bytes: written }; }
+  try { await download(onChunk); } catch (e) { await writes; await abort(); throw e; }
+  await writes;
+  if (!opened) return null;
+  if (refused) { await abort(); return null; }
+  try { return { type: "resource_link", uri: await (await opened).close(), mimeType, name }; } catch { return null; }
+}
+
+function nameOf(path) {
+  const last = path.split("?")[0].split("/").pop() || "file";
+  try { return decodeURIComponent(last); } catch { return last; }
 }
 
 function kindWord(f) {
@@ -165,12 +183,10 @@ function kindWord(f) {
 function skippedNote(skipped) {
   if (!skipped.length) return undefined;
   return skipped.map((s) => s.reason === "too_big"
-    ? `The ${s.kind} is ${(s.bytes / 1048576).toFixed(1)} MB, more than Batiyao can bring in here; open it in the Muse app or at muse.ai, where it's in your chat and files.`
+    ? `The ${s.kind} is ${s.bytes ? `${(s.bytes / 1048576).toFixed(1)} MB, ` : ""}more than Batiyao can bring in here; open it in the Muse app or at muse.ai, where it's in your chat and files.`
     : `The ${s.kind} couldn't be fetched from Muse just now; open it in the Muse app or at muse.ai, or try get_reply again.`).join(" ");
 }
 
-// The text a transform sends: the request plus the source file's address in
-// the agent's own workspace, where Muse can open it.
 // A file for Muse, as a chat.stream item shaped as muse.ai's web app sends
 // attachments:
 // - from the phone (base64): a picture as {type:"image"}, anything else as

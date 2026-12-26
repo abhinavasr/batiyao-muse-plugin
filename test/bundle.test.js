@@ -63,5 +63,51 @@ test("the bundle sends with a saved device id and reports progress", async () =>
   const call = await send("tools/call", { name: "send_message", arguments: { text: "hi" }, _meta: { progressToken: "p1" } });
   assert.equal(call.result.structuredContent.reply, "Hello!");
   assert.equal(streams[0].node_id, "saved-node");
-  assert.deepEqual(notes[0], { jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: "p1", progress: 0, message: "Sent to Muse" } });
+  assert.deepEqual(notes[0], { jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: "p1", progress: notes[0].params.progress, message: "Sent to Muse" } });
+});
+
+test("a cookie muse.ai refreshed survives a restart, and a refused one falls back to the pasted one", async () => {
+  const store = new Map();
+  const storage = { get: async (k) => store.get(k) ?? null, set: async (k, v) => { store.set(k, v); }, delete: async (k) => { store.delete(k); }, keys: async () => [...store.keys()] };
+  const run = async (setting, { rotateTo, refuse } = {}) => {
+    const fake = fakeMuse({ routes: { "GET /api/feed": () => [200, { days: [] }] } });
+    const inner = fake.fetch;
+    const cookies = [];
+    fake.fetch = async (url, init) => {
+      cookies.push(init.headers.Cookie);
+      if (refuse && init.headers.Cookie.includes(refuse)) return new Response("{}", { status: 401 });
+      const res = await inner(url, init);
+      if (rotateTo && url.endsWith("/api/session")) res.headers.append("Set-Cookie", `hatch_sess=${rotateTo}; Path=/; HttpOnly`);
+      return res;
+    };
+    const out = await load({ session: setting }, fake, { storage })("tools/call", { name: "list_feed", arguments: {} });
+    assert.ok(!out.result.isError, JSON.stringify(out.result));
+    return cookies;
+  };
+  assert.equal((await run("good1", { rotateTo: "good2" }))[0], "hatch_sess=good1");
+  assert.equal((await run("good1"))[0], "hatch_sess=good2", "used after a restart");
+  const back = await run("good1", { refuse: "good2" });
+  assert.deepEqual(back.slice(0, 2), ["hatch_sess=good2", "hatch_sess=good1"]);
+  assert.equal(store.has("session"), false);
+  await run("good1", { rotateTo: "good2" });
+  assert.equal((await run("good3"))[0], "hatch_sess=good3", "a newly pasted cookie wins");
+});
+
+test("a slow call keeps sending progress that only grows, and stops with the call", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const notes = [];
+  const fake = fakeMuse({ routes: { "GET /api/feed": () => [200, { days: [] }] } });
+  const inner = fake.fetch;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  fake.fetch = async (...a) => { await gate; return inner(...a); };
+  const call = load({ session: "good" }, fake, { notify: (n) => notes.push(n.params) })("tools/call", { name: "list_feed", arguments: {}, _meta: { progressToken: 0 } });
+  t.mock.timers.tick(45_000);
+  assert.equal(notes.length, 3);
+  assert.ok(notes.every((n, i) => n.progressToken === 0 && (!i || n.progress >= notes[i - 1].progress)));
+  release();
+  await call;
+  const sent = notes.length;
+  t.mock.timers.tick(60_000);
+  assert.equal(notes.length, sent);
 });

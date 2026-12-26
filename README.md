@@ -1,11 +1,11 @@
 # Muse agent: a Batiyao AI plugin (unofficial)
 
-Lets Batiyao AI on your phone use your personal [muse.ai](https://muse.ai)
+Lets Batiyao AI use your personal [muse.ai](https://muse.ai)
 agent: chat with Muse; have it write text and make pictures and videos (also
 new pictures and videos from ones it has); and read or manage your chats,
 feed, goals, ideas, scheduled tasks, Muse Mail, activity, connectors and Spaces.
 
-It follows [Batiyao AI plugin spec 1.1](https://developer.batiyao.com/ai-plugins)
+It follows [Batiyao AI plugin spec 1.3](https://developer.batiyao.com/ai-plugins)
 and is a JavaScript port of [muse-cli](https://github.com/nikships/muse-cli)'s
 gateway client. It is not made by or affiliated with muse.ai. Before you
 switch it on, Batiyao shows every tool, marked read-only, changes things, or
@@ -85,8 +85,9 @@ doesn't open sign-in pages for plugins, so there is no in-app sign-in.
 - Batiyao keeps it in the phone's secure storage, never shows it again, and
   sends it only to `https://muse.ai`.
 - **It expires.** When muse.ai signs you out, the tools say so: copy a fresh
-  cookie the same way. If muse.ai refreshes it, the plugin uses the new one
-  until it is switched off.
+  cookie the same way. If muse.ai refreshes it, the plugin keeps the new
+  one in Batiyao's secure storage and uses that; pasting a new cookie
+  replaces it.
 - **To cut off access**, remove the plugin or clear the setting in Batiyao,
   and sign out of muse.ai in the browser you copied it from, which should
   end that session (this plugin can't confirm muse.ai does).
@@ -108,11 +109,13 @@ doesn't open sign-in pages for plugins, so there is no in-app sign-in.
 
 Small pictures and sounds come back inline. Videos and anything bigger are
 handed to Batiyao as files of their own (spec 1.3), streamed from Muse piece
-by piece, up to 100 MB each: you can play, save and share them as with any
-video Batiyao makes. On a Batiyao without spec 1.3, files over 11 MB aren't
+by piece: you can play, save and share them as with any
+video Batiyao makes. Batiyao lets a plugin receive 50 MB in one call, so about
+46 MB of files fit in one answer; anything bigger stays in Muse, and the
+answer says so. On a Batiyao without spec 1.3, files over 11 MB aren't
 shown, and the answer says so. Muse can take a
 few minutes for a video: the tools keep the call alive with progress updates
-for up to 280 seconds, and if Muse still isn't done they return a
+for up to 220 seconds, and if Muse still isn't done they return a
 `job_id` for `get_reply` to collect it later.
 
 **Your own pictures and videos.** `edit_image`, `animate_image` and
@@ -158,6 +161,19 @@ then animate it). If both arrive, the attached file is used.
 
 Features muse.ai hasn't turned on for your account (Muse Mail, for one)
 answer with an error that says so.
+
+## On a computer
+
+The same address works in the Batiyao AI Engine (0.28.0 or later):
+
+```
+batiyao-engine add plugin https://github.com/abhinavasr/batiyao-muse-plugin
+```
+
+Nothing uses its tools there yet: the engine only offers tools marked with a
+kind of work, and none of these are. A marked tool can be shared with other
+people, and here that would pass their words to your personal Muse agent,
+which can see your mail and connected services.
 
 ## How it works
 

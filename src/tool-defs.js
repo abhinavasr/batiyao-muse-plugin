@@ -170,7 +170,7 @@ const prompt = (what) => ({ type: "string", description: what });
 const source = (kind, idName) => ({ type: "string", description: `A ${kind} already in Muse: the ${idName} a make_ tool, get_reply or read_chat_history returned (a sandbox://workspace/... address). Leave out when the person attached one.` });
 const upload = (what) => ({ type: "string", contentEncoding: "base64", description: `${what} from the phone, as base64 (a data: URL works too), at most 8 MB. Its contents decide the kind, not its name.` });
 const fileName = { type: "string", description: "The file's name, e.g. \"beach.jpg\" (optional)" };
-const waitSec = { type: "integer", minimum: 5, maximum: 280, description: "How long to wait for Muse, in seconds (default 120 for text, 280 for pictures and video)" };
+const waitSec = { type: "integer", minimum: 5, maximum: 220, description: "How long to wait for Muse, in seconds (default 120 for text, 220 for pictures and video)" };
 
 const WRITE_DEFS = [
   {

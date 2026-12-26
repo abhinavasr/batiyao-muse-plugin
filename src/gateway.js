@@ -69,7 +69,6 @@ function buildPath(route, pathParams = {}, query = null) {
   if (missing) throw new Error(`missing path parameter(s) for ${route.method}: ${missing.join(", ")}`);
   if (query) {
     // Form encoding like urllib's urlencode (space as +); lists repeat the key.
-    // Written out because the sandbox has URL but not URLSearchParams.
     const form = (t) => encodeURIComponent(t).replace(/%20/g, "+");
     const pairs = [];
     for (const [k, v] of Object.entries(query)) {
@@ -83,8 +82,11 @@ function buildPath(route, pathParams = {}, query = null) {
 }
 
 export class Gateway {
-  constructor({ cookie, fetch: fetchFn = globalThis.fetch, WebSocket: WS = globalThis.WebSocket, log = () => {} }) {
-    this.cookie = parseCookieSetting(cookie);
+  constructor({ cookie, fetch: fetchFn = globalThis.fetch, WebSocket: WS = globalThis.WebSocket, log = () => {}, saved = null }) {
+    this.pasted = parseCookieSetting(cookie);
+    this.cookie = this.pasted;
+    this.saved = saved; // { load, save, clear }: a refreshed cookie, kept across restarts
+    this.restored = false;
     this.fetch = fetchFn;
     this.WS = WS;
     this.log = log;
@@ -110,7 +112,9 @@ export class Gateway {
   }
 
   // Keeps a rotated session: a cookie muse.ai sets replaces the old value.
-  rememberCookies(res) {
+  // Saved too, since the app may start the plugin afresh before any call.
+  async rememberCookies(res) {
+    if (res.status >= 400) return;
     const list = res.headers.getSetCookie?.() ?? [];
     if (!list.length) return;
     const jar = new Map(this.cookie.split(";").map((c) => c.trim()).filter(Boolean).map((c) => [c.split("=")[0], c]));
@@ -120,7 +124,10 @@ export class Gateway {
       if (pair.slice(name.length + 1) === "" || /max-age=0/i.test(c)) continue; // never drop a working login
       jar.set(name, pair);
     }
-    this.cookie = [...jar.values()].join("; ");
+    const next = [...jar.values()].join("; ");
+    if (next === this.cookie) return;
+    this.cookie = next;
+    await this.saved?.save(next);
   }
 
   async muse(path, { method = "POST", body, accessToken } = {}) {
@@ -134,7 +141,7 @@ export class Gateway {
     } catch {
       throw new GatewayError(-1, "Couldn't reach muse.ai. Check the connection and try again.");
     }
-    this.rememberCookies(res);
+    await this.rememberCookies(res);
     const text = await res.text();
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
@@ -142,7 +149,17 @@ export class Gateway {
   }
 
   async signIn() {
-    const session = await this.muse("/api/session", { method: "GET" });
+    if (!this.restored) {
+      this.restored = true;
+      this.cookie = (await this.saved?.load()) || this.pasted;
+    }
+    let session = await this.muse("/api/session", { method: "GET" });
+    if ((session.status === 401 || session.status === 403) && this.cookie !== this.pasted) {
+      // The refreshed cookie no longer works: go back to the pasted one.
+      this.cookie = this.pasted;
+      await this.saved?.clear();
+      session = await this.muse("/api/session", { method: "GET" });
+    }
     if (session.status === 401 || session.status === 403) throw new AuthError(
       "muse.ai didn't accept your session cookie. Sign in at muse.ai, copy a fresh hatch_sess cookie, and paste it into this plugin's settings.");
     if (session.status !== 200 || !session.json) throw new GatewayError(session.status, `muse.ai answered ${session.status} when looking up your agent. Try again in a moment.`);
@@ -239,7 +256,8 @@ export class Gateway {
   // -- requests ------------------------------------------------------------
   // untilHeaders: answer as soon as the response starts (a 2xx status), for
   // streams such as chat.stream whose body only echoes what was sent.
-  // sink(chunk): a 2xx body goes to it piece by piece instead of being kept
+  // sink(chunk): a 2xx body goes to it piece by piece instead of being kept;
+  // if it throws, the connection is closed so nothing more is received.
   // (the answer is then empty). longCall: a tools/call kept alive by
   // progress, so the request may take up to LONG_TIMEOUT_MS.
   async request(method, { pathParams, body, query, timeoutMs, untilHeaders = false, sink, longCall = false } = {}) {
@@ -363,7 +381,12 @@ class Tunnel {
         if (!chunk.length) return;
         if (sink && status >= 200 && status < 300) {
           if (sinkError) return;
-          try { sink(chunk); } catch (e) { sinkError = e; }
+          try { sink(chunk); } catch (e) {
+            sinkError = e;
+            finish();
+            this.open = false;
+            this.ws.close();
+          }
         } else body.push(chunk);
       };
       const finish = (err) => {
@@ -422,7 +445,7 @@ export function transportFrames(payload) {
   }));
 }
 
-function concatBytes(parts) {
+export function concatBytes(parts) {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let o = 0;
   for (const p of parts) { out.set(p, o); o += p.length; }
