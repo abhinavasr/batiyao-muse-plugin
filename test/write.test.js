@@ -363,7 +363,7 @@ test("the four tools marked for a computer keep the kind's names and ask Muse fo
   assert.deepEqual(marked.map((t) => t.name).sort(), Object.keys(needs).sort());
   for (const t of marked) {
     const [kind, ...inputs] = needs[t.name];
-    assert.deepEqual(t._meta, { "batiyao/kind": kind, "batiyao/model": "muse-agent", "batiyao/host": "external:muse.ai" });
+    assert.deepEqual(t._meta, { "batiyao/kind": kind, "batiyao/model": "muse.ai/muse-agent", "batiyao/host": "external:muse.ai" });
     for (const i of inputs) assert.ok(t.inputSchema.properties[i], `${t.name}.${i}`);
     for (const r of t.inputSchema.required ?? []) assert.ok(inputs.includes(r));
   }

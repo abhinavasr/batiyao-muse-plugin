@@ -172,7 +172,7 @@ batiyao-engine add plugin https://github.com/abhinavasr/batiyao-muse-plugin
 
 The engine offers four of its tools: `make_image` (image.generate),
 `edit_image` (image.edit), `make_video` (video.generate) and `animate_image`
-(video.animate), as the model `muse-agent`. The others are for the phone.
+(video.animate), as the model `muse.ai/muse-agent`. The others are for the phone.
 
 - **Think before you share them.** If you share these tools in the engine,
   other people's words and pictures go to your personal Muse agent, in your

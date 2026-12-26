@@ -175,7 +175,7 @@ const waitSec = { type: "integer", minimum: 5, maximum: 220, description: "How l
 // Marks for the Batiyao AI Engine on a computer: which kind of work the tool
 // does. Phones ignore them. The inputs are the kind's own names; its
 // aspect_ratio and duration_s are narrowed to what Muse is asked for.
-const mark = (kind) => ({ "batiyao/kind": kind, "batiyao/model": "muse-agent", "batiyao/host": "external:muse.ai" });
+const mark = (kind) => ({ "batiyao/kind": kind, "batiyao/model": "muse.ai/muse-agent", "batiyao/host": "external:muse.ai" });
 const shape = (list) => ({ type: "string", enum: list, description: "The shape, only if they ask for one: 1:1 = square, 4:5 = slightly tall, 9:16 = tall, 16:9 = wide".replace(list.includes("4:5") ? "" : "1:1 = square, 4:5 = slightly tall, ", "") });
 const seconds = { type: "integer", enum: [5], description: "5 = about 5 seconds long. Only if they ask for 5 seconds; put any other length in the prompt" };
 
